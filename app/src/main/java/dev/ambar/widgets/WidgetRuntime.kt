@@ -107,10 +107,17 @@ class TodayReceiver : AmbarReceiver(Kind.TODAY)
  * AndroidRemoteViews wrapper inserts another parent and the launcher drops the rows.
  * Keep the same component and IDs, but publish the entire monthly panel directly.
  */
-class MonthReceiver : AppWidgetProvider() {
+class MonthReceiver : DirectReceiver()
+class LockClockReceiver : DirectReceiver()
+class LockAgendaReceiver : DirectReceiver()
+
+abstract class DirectReceiver : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         Tasks.sync(context)
         runShort { Tasks.redraw(context.applicationContext) { it.id in ids } }
+        if (this is LockAgendaReceiver && dev.ambar.widgets.accessories.Accessories.enabled(context)) {
+            LockTasks.accessoriesChanged(context)
+        }
     }
     override fun onAppWidgetOptionsChanged(
         context: Context, manager: AppWidgetManager, id: Int, options: Bundle
@@ -140,16 +147,17 @@ object Tasks {
     fun sync(c: Context, exclude: Set<Int> = emptySet(), migrate: Boolean = false) {
         val widgets = Store.widgets(c).filterNot { it.id in exclude }
         val work = WorkManager.getInstance(c)
-        WeatherRuntime.sync(c, widgets.any { it.kind == Kind.WEATHER } ||
+        LockTasks.sync(c, widgets)
+        WeatherRuntime.sync(c, widgets.any { it.kind == Kind.WEATHER || it.kind == Kind.LOCK_CLOCK } ||
             (widgets.any { it.kind.isHome } && HomeClient.linked(c)))
-        if (widgets.any { it.kind.isCalendar } && Agenda.allowed(c)) {
-            observe(c)
+        val calendar = widgets.any { it.kind.isCalendar } && Agenda.allowed(c)
+        if (calendar) observe(c) else work.cancelUniqueWork(EVENTS)
+        if (calendar || LockTasks.needsAccessories(c, widgets)) {
             work.enqueueUniquePeriodicWork(EVENT_JOB, ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<CalendarWorker>(30, TimeUnit.MINUTES)
                     .setInitialDelay(30, TimeUnit.MINUTES).build())
         } else {
             work.cancelUniqueWork(EVENT_JOB)
-            work.cancelUniqueWork(EVENTS)
         }
         if (widgets.any { it.kind.isHome } && HomeClient.linked(c) && Connections.read(c).ready) {
             val policy = if (migrate) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP
@@ -192,7 +200,9 @@ object Tasks {
         val manager = GlanceAppWidgetManager(c)
         val items = Store.widgets(c).filter(filter)
         if (items.isEmpty()) return
-        val (months, others) = items.partition { it.kind == Kind.MONTH }
+        val (locks, home) = items.partition { it.kind.isLock }
+        if (locks.isNotEmpty()) LockTasks.redraw(c, locks)
+        val (months, others) = home.partition { it.kind == Kind.MONTH }
         if (months.isNotEmpty()) withContext(Dispatchers.IO) {
             monthLock.withLock {
                 // Use each widget's own host dimensions even when its display is folded.
@@ -253,7 +263,8 @@ class CalendarWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, ar
         // When Android defers network jobs offline, also age the cached timestamp on this local
         // tick. This never starts a network request or schedules a separate alarm.
         val stale = Store.widgets(c).any { it.kind.isHome } && HomeClient.linked(c) && HomeClient.snapshot(c).stale
-        Tasks.redraw(c) { it.kind.isCalendar || it.kind == Kind.WEATHER ||
+        LockTasks.pollAccessories(c)
+        Tasks.redraw(c) { it.kind.isCalendar || it.kind == Kind.WEATHER || it.kind == Kind.LOCK_CLOCK ||
             (it.kind.isHome && (stale || !WeatherRuntime.snapshot(c).available)) }
         Tasks.sync(c)
         return Result.success()
@@ -279,7 +290,10 @@ class Changes : BroadcastReceiver() {
         if (Store.widgets(c).isEmpty()) return
         runShort {
             val replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+            if (replaced) c.deleteSharedPreferences("accessory_settings")
             Tasks.sync(c, migrate = replaced)
+            if ((replaced || intent.action == Intent.ACTION_BOOT_COMPLETED) &&
+                LockTasks.needsAccessories(c, Store.widgets(c))) LockTasks.accessoriesChanged(c)
             if (replaced && Store.widgets(c).any { it.kind.isHome } &&
                 HomeClient.linked(c) && HomeClient.snapshot(c).stale) Tasks.requestHome(c)
             Tasks.redraw(c) {

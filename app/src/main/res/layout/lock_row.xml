@@ -1,0 +1,18 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/lock_row"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+    android:gravity="center_vertical" android:layoutDirection="ltr" android:importantForAccessibility="yes">
+    <TextView android:id="@+id/lock_row_time" android:layout_width="88dp" android:layout_height="40dp"
+        android:fontFamily="sans-serif" android:gravity="center_vertical" android:letterSpacing="-.02"
+        android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false" android:importantForAccessibility="no"/>
+    <ImageView android:id="@+id/lock_row_bar" android:layout_width="3dp" android:layout_height="18dp"
+        android:scaleType="fitXY" android:importantForAccessibility="no"/>
+    <LinearLayout android:id="@+id/lock_row_body" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_vertical">
+        <TextView android:id="@+id/lock_row_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium" android:letterSpacing="-.012" android:includeFontPadding="false"
+            android:ellipsize="end" android:maxLines="2" android:importantForAccessibility="no"/>
+        <TextView android:id="@+id/lock_row_place" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:fontFamily="sans-serif" android:includeFontPadding="false" android:textColor="#D0DBDC"
+            android:ellipsize="end" android:singleLine="true" android:importantForAccessibility="no"/>
+    </LinearLayout>
+</LinearLayout>

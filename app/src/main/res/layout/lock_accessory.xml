@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/lock_devices"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+    android:gravity="center_vertical" android:layoutDirection="ltr">
+    <ImageView android:id="@+id/lock_battery" android:layout_width="22dp" android:layout_height="14dp"
+        android:importantForAccessibility="no" android:scaleType="fitCenter" />
+    <TextView android:id="@+id/lock_battery_text" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:gravity="center_vertical" android:layout_marginStart="6dp"
+        android:singleLine="true" android:ellipsize="end" android:fontFamily="sans-serif" android:textColor="#F9F7EE"/>
+    <ImageView android:id="@+id/lock_battery2" android:layout_width="22dp" android:layout_height="14dp"
+        android:importantForAccessibility="no" android:scaleType="fitCenter" />
+    <TextView android:id="@+id/lock_battery_text2" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:gravity="center_vertical" android:layout_marginStart="6dp"
+        android:singleLine="true" android:ellipsize="end" android:fontFamily="sans-serif" android:textColor="#F9F7EE"/>
+</LinearLayout>

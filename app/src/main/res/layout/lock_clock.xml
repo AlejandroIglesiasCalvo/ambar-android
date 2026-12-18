@@ -1,0 +1,42 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:layoutDirection="ltr">
+    <ImageView android:id="@+id/lock_back" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:importantForAccessibility="no"/>
+    <LinearLayout android:id="@+id/lock_header" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <LinearLayout android:id="@+id/lock_time_group" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1.85" android:gravity="start" android:orientation="vertical">
+            <TextView android:id="@+id/lock_date" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:maxLines="1" android:ellipsize="end" android:fontFamily="sans-serif-medium"
+                android:letterSpacing=".07" android:includeFontPadding="false" android:shadowColor="#40021217"
+                android:shadowDy="1" android:shadowRadius="4"/>
+            <TextClock android:id="@+id/lock_time" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-light" android:letterSpacing="-0.055" android:gravity="start|center_vertical"
+                android:includeFontPadding="false" android:format12Hour="HH:mm" android:format24Hour="HH:mm"
+                android:singleLine="true" android:shadowColor="#4005121B" android:shadowDy="2" android:shadowRadius="7"/>
+        </LinearLayout>
+        <TextView android:id="@+id/lock_date_wide" android:layout_width="0dp" android:layout_weight="1.18"
+            android:layout_height="wrap_content" android:visibility="gone" android:maxLines="2"
+            android:fontFamily="sans-serif" android:letterSpacing=".01" android:includeFontPadding="false"
+            android:shadowColor="#40021217" android:shadowDy="1" android:shadowRadius="4"/>
+        <TextView android:id="@+id/lock_rule" android:layout_width="1dp" android:layout_height="50dp"
+            android:background="#60FFFFFF" android:importantForAccessibility="no" />
+        <LinearLayout android:id="@+id/lock_weather" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:gravity="center_vertical" android:orientation="horizontal">
+                <ImageView android:id="@+id/lock_icon" android:layout_width="28dp" android:layout_height="28dp"
+                    android:layout_marginEnd="5dp" android:importantForAccessibility="no"/>
+                <TextView android:id="@+id/lock_temp" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif" android:letterSpacing="-0.04" android:singleLine="true"
+                    android:shadowColor="#40021217" android:shadowDy="1" android:shadowRadius="4"/>
+            </LinearLayout>
+            <TextView android:id="@+id/lock_place" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center" android:fontFamily="sans-serif-medium" android:maxLines="1" android:ellipsize="end"
+                android:shadowColor="#40021217" android:shadowDy="1" android:shadowRadius="4"/>
+            <TextView android:id="@+id/lock_sky" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center" android:fontFamily="sans-serif" android:maxLines="1" android:ellipsize="end"
+                android:shadowColor="#40021217" android:shadowDy="1" android:shadowRadius="4"/>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

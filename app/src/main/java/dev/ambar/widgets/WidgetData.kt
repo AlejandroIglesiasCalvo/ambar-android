@@ -18,15 +18,18 @@ import java.time.ZoneId
 import java.util.Locale
 
 val spanish = Locale.forLanguageTag("es-ES")
-val Kind.isCalendar get() = this == Kind.TODAY || this == Kind.MONTH
+val Kind.isLock get() = this == Kind.LOCK_AGENDA || this == Kind.LOCK_CLOCK
+val Kind.isCalendar get() = this == Kind.TODAY || this == Kind.MONTH || this == Kind.LOCK_AGENDA
 val Kind.isHome get() = this == Kind.HOME
-val Kind.hasWeather get() = this == Kind.WEATHER || isHome
+val Kind.hasWeather get() = this == Kind.WEATHER || this == Kind.LOCK_CLOCK || isHome
 val Kind.receiver get() = when (this) {
     Kind.TODAY -> TodayReceiver::class.java
     Kind.MONTH -> MonthReceiver::class.java
     Kind.HOME -> HomeReceiver::class.java
     Kind.CLOCK -> ClockReceiver::class.java
     Kind.WEATHER -> WeatherReceiver::class.java
+    Kind.LOCK_CLOCK -> LockClockReceiver::class.java
+    Kind.LOCK_AGENDA -> LockAgendaReceiver::class.java
 }
 fun Context.component(kind: Kind) = ComponentName(this, kind.receiver)
 
@@ -86,17 +89,19 @@ object Store {
     private fun style(c: Context, id: Int, kind: Kind, inner: Boolean?) = with(prefs(c)) {
         val default = if (inner == true) Style(opacity = 80) else kind.defaultStyle()
         Style(
-            getInt("$id.opacity", default.opacity).coerceIn(55, 100),
+            getInt("$id.opacity", default.opacity).coerceIn(if (kind.isLock) 0 else 55, 100),
             getFloat("$id.scale", default.scale).coerceIn(.85f, 1.15f),
             getInt("$id.accent", default.accent), getBoolean("$id.titles", true),
-            getBoolean("$id.details", true)
+            getBoolean("$id.details", true), getBoolean("$id.showClock", true),
+            getBoolean("$id.darkInk", false), getBoolean("$id.pageButtons", false)
         )
     }
     fun save(c: Context, instance: Instance) {
         val (id, _, style) = instance
         prefs(c).edit().putInt("$id.opacity", style.opacity).putFloat("$id.scale", style.scale)
             .putInt("$id.accent", style.accent).putBoolean("$id.titles", style.titles)
-            .putBoolean("$id.details", style.details).apply()
+            .putBoolean("$id.details", style.details).putBoolean("$id.showClock", style.showClock)
+            .putBoolean("$id.darkInk", style.darkInk).putBoolean("$id.pageButtons", style.pageButtons).apply()
     }
     fun select(c: Context, id: Int, date: LocalDate) {
         prefs(c).edit().putLong("$id.day", date.toEpochDay())
@@ -156,7 +161,7 @@ data class CardData(
         fun load(c: Context, item: Instance): CardData {
             val today = LocalDate.now()
             val date = Store.selected(c, item.id, today)
-            if (item.kind == Kind.WEATHER) {
+            if (item.kind == Kind.WEATHER || item.kind == Kind.LOCK_CLOCK) {
                 return CardData(item, date, today, localWeather = WeatherRuntime.snapshot(c))
             }
             if (item.kind.isHome) {
@@ -166,6 +171,18 @@ data class CardData(
                     localWeather = WeatherRuntime.snapshot(c))
             }
             if (!item.kind.isCalendar || !Agenda.allowed(c)) return CardData(item, date, today)
+            if (item.kind == Kind.LOCK_AGENDA) {
+                val rows = runCatching {
+                    Agenda.read(
+                        c,
+                        today,
+                        today,
+                        includeFinishedToday = true,
+                        includePlace = item.style.titles && item.style.details
+                    )
+                }
+                return CardData(item, today, today, rows.getOrDefault(emptyMap()), granted = true, error = rows.isFailure)
+            }
             val range = CalendarRange.of(date, item.kind == Kind.MONTH)
             val through = if (item.kind == Kind.TODAY && date == today) today.plusDays(7) else range.last
             val events = runCatching {
@@ -190,7 +207,7 @@ data class CardData(
                 date.withDayOfMonth(it) to listOf(slot(it,11,"Cita",listOf(a,b,v)[it%3]))
             } + (date to listOf(slot(18,10,"Taller de dibujo",a),
                 slot(18,17,"Club de lectura",b),slot(18,20,"Cine de verano",v)))
-            val sampleEvents = if (kind == Kind.MONTH) {
+            val sampleEvents = if (kind == Kind.MONTH || kind == Kind.LOCK_AGENDA) {
                 val start = date.withDayOfMonth(14).atStartOfDay(java.time.ZoneOffset.UTC)
                 val shift = Appointment(-100, start.toInstant().toEpochMilli(),
                     start.plusDays(7).toInstant().toEpochMilli(), true, "Festival", b)
@@ -204,7 +221,7 @@ data class CardData(
                     "Mañana · 12° a 20°",0,System.currentTimeMillis(),false,
                     details = dev.ambar.widgets.home.HouseReadings(150.0,8.0,100.0,25.0,50.0,
                         75,90,60,date.atTime(9,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())), true,
-                localWeather = LocalWeather("Ejemplo", 18.0, "Nubes y claros", 75,
+                localWeather = LocalWeather("Previsión", 18.0, "Nubes y claros", 75,
                     "Mañana · 12° a 20°", System.currentTimeMillis(), ""))
         }
     }

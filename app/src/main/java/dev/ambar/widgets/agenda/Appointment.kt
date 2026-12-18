@@ -15,7 +15,8 @@ data class Appointment(
     val allDay: Boolean,
     val title: String,
     val color: Int,
-    val calendarId: Long = 0
+    val calendarId: Long = 0,
+    val place: String = ""
 ) {
     /** CalendarContract stores all-day events as UTC intervals with an exclusive end. */
     internal fun allDayRange(): String? {

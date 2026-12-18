@@ -70,6 +70,15 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        // Permission changes made in Android settings also affect existing widgets.
+        if (Store.widgets(applicationContext).any { it.kind == Kind.LOCK_AGENDA }) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val app = applicationContext
+                Tasks.sync(app)
+                if (LockTasks.needsAccessories(app, Store.widgets(app))) LockTasks.accessoriesChanged(app)
+                else Tasks.redraw(app) { it.kind == Kind.LOCK_AGENDA }
+            }
+        }
         vm.update()
         val app = applicationContext
         if (WeatherRuntime.enabled(app)) lifecycleScope.launch(Dispatchers.IO) {
@@ -137,12 +146,13 @@ class MainActivity : ComponentActivity() {
 private fun publishPreviews(c: Context) {
     if (Build.VERSION.SDK_INT < 35) return
     val manager = AppWidgetManager.getInstance(c)
-    val category = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN
     val providers = manager.installedProviders.associateBy { it.provider }
     for (kind in Kind.entries) {
         val component = c.component(kind)
         val info = providers[component] ?: continue
-        if (info.generatedPreviewCategories and category != 0) continue
+        val category = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN or
+            (if (kind.isLock) AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD else 0)
+        if ((info.generatedPreviewCategories and category) == category) continue
         val success = runCatching {
             manager.setWidgetPreview(component, category, WidgetDrawing.preview(c, kind))
         }.getOrDefault(false)

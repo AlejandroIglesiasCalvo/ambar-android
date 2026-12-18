@@ -1,5 +1,11 @@
 <resources>
     <string name="app_name">Ámbar</string>
+    <string name="lock_previous" translatable="false">‹</string>
+    <string name="lock_next" translatable="false">›</string>
+    <string name="lock_clock">Bloqueo · Reloj</string>
+    <string name="lock_clock_description">Hora, fecha y previsión meteorológica para la pantalla de bloqueo.</string>
+    <string name="lock_agenda">Bloqueo · Agenda</string>
+    <string name="lock_agenda_description">Citas de hoy y estado de los accesorios conectados. Los títulos pueden mostrarse en pantalla de bloqueo.</string>
     <string name="today">Hoy</string>
     <string name="month">Calendario</string>
     <string name="clock">Reloj y Dot</string>

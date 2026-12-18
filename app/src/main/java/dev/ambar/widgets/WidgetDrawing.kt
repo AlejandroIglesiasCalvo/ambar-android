@@ -52,7 +52,8 @@ internal fun freshness(context: Context, data: HomeSnapshot): String {
 internal object WidgetDrawing {
     private val dimensions = mapOf(
         Kind.TODAY to (313f to 166f), Kind.MONTH to (371f to 451f), Kind.CLOCK to (211f to 137f),
-        Kind.HOME to (211f to 294f), Kind.WEATHER to (313f to 166f)
+        Kind.HOME to (211f to 294f), Kind.WEATHER to (313f to 166f),
+        Kind.LOCK_CLOCK to (328f to 117f), Kind.LOCK_AGENDA to (328f to 190f)
     )
     fun preview(c: Context, kind: Kind): RemoteViews {
         val (w, h) = dimensions.getValue(kind)
@@ -70,6 +71,7 @@ internal object WidgetDrawing {
             Kind.MONTH -> 518f to 624f
             Kind.CLOCK -> 307f to 188f
             Kind.HOME -> if (height >= width * 1.44f && data.instance.style.details) 440f to 680f else 307f to 415f
+            Kind.LOCK_CLOCK, Kind.LOCK_AGENDA -> return LockViews.render(context, data, width / density, height / density)
         }
         return Panel(context, data, width, height, rw, rh).render()
     }
@@ -121,6 +123,7 @@ private class Panel(
         rv.setViewVisibility(R.id.clockline, View.GONE)
         rv.setViewVisibility(R.id.day_list, View.GONE)
         when (item.kind) {
+            Kind.LOCK_CLOCK, Kind.LOCK_AGENDA -> error("Use LockViews")
             Kind.TODAY -> today()
             Kind.MONTH -> month()
             Kind.CLOCK -> clock()

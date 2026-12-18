@@ -126,7 +126,7 @@ internal object WeatherRuntime {
         return LocalWeather.decode(WeatherVault.load(c), now)
     }
 
-    fun needed(c: Context) = Store.widgets(c).any { it.kind == Kind.WEATHER ||
+    fun needed(c: Context) = Store.widgets(c).any { it.kind == Kind.WEATHER || it.kind == Kind.LOCK_CLOCK ||
         (it.kind == Kind.HOME && dev.ambar.widgets.home.HomeClient.linked(c)) }
 
     fun sync(c: Context, needed: Boolean) {

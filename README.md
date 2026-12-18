@@ -1,6 +1,6 @@
 # Ámbar
 
-Cinco widgets para Android 12 o posterior, con un diseño que se adapta al espacio disponible. Puedes cambiar el color, la opacidad, la escala y el nivel de detalle de cada widget por separado.
+Siete widgets para Android 12 o posterior, con un diseño que se adapta al espacio disponible. Puedes cambiar el color, la opacidad, la escala y el nivel de detalle de cada widget por separado.
 
 **Instala la APK firmada desde la sección Releases de este repositorio.** La app se entrega sin cuentas, servidores ni entidades. Puedes usar el reloj, el calendario y Tiempo sin configurar Home Assistant.
 
@@ -11,19 +11,42 @@ Cinco widgets para Android 12 o posterior, con un diseño que se adapta al espac
 | Tiempo | Consulta la fecha, la temperatura y la previsión. Abre Dot o pulsa el indicador para actualizar. |
 | Casa | Consulta los sensores que elijas. La vista amplia incluye potencia, energía, baterías e incidencias cuando hay datos disponibles. |
 | Reloj y Dot | Consulta la hora y la fecha, abre las alarmas o accede a ChatGPT. |
+| Bloqueo · Reloj | Muestra la hora, la fecha y el tiempo local sobre tu fondo. Puedes ocultar la hora o cambiar el contraste. |
+| Bloqueo · Agenda | Muestra las citas en curso y las que quedan hoy. Añade automáticamente la batería de los accesorios conectados que comparten su nivel. |
+
+![Vista interactiva de la pantalla de bloqueo en un teléfono plegable](docs/bloqueo/preview.png)
+
+**Prueba el diseño con tu foto.** Descarga `Ambar-Bloqueo.html` desde Releases y ábrelo en el navegador. La [demo interactiva](docs/bloqueo/index.html) permite alternar entre el teléfono plegado y desplegado, elegir una foto o un cartel y simular citas y accesorios. Funciona sin conexión. La foto que elijas se queda en la memoria de la página y se descarta al cerrarla. La demo usa datos ficticios y no cambia tu móvil.
 
 ## Primeros pasos
 
-1. Descarga el archivo con extensión `.apk` de la última versión. Si quieres verificarlo, descarga también `SHA256SUMS` y ejecuta `sha256sum -c SHA256SUMS` en la carpeta de descarga.
+1. Descarga el archivo con extensión `.apk` de la última versión. Si quieres verificarlo, descarga también `SHA256SUMS` y ejecuta `sha256sum --ignore-missing -c SHA256SUMS` en la carpeta de descarga.
 2. Instala y abre Ámbar. Añade un widget desde la app o desde el selector de widgets de Android.
 3. Para mostrar tus citas, concede el permiso de lectura del calendario. Puedes ocultar los títulos en los ajustes de cada widget.
 4. Si necesitas datos de casa o un enlace a Dot, abre **Configurar conexiones**. Rellena solo los campos que vayas a utilizar y pulsa **Guardar**.
 
 Las vistas previas usan ejemplos ficticios. Los widgets del escritorio muestran los datos de tu instalación.
 
+## Pantalla de bloqueo
+
+Los dos widgets se colocan por separado. Necesitas un editor de bloqueo que admita widgets de aplicaciones. En Samsung puedes usar Good Lock con LockStar. La disponibilidad de las opciones depende de la versión de One UI.
+
+1. Elige el fondo en el editor de bloqueo. En **LockStar → Widgets de aplicaciones → Ámbar**, coloca **Bloqueo · Reloj** en una zona despejada de la foto y **Bloqueo · Agenda** por encima de los accesos inferiores. En un plegable repite el ajuste en cada pantalla.
+2. En **Ámbar → Tus widgets → Configurar**, ajusta el color, la opacidad y el tamaño de letra. Activa **Texto oscuro** sobre fondos claros. Si mantienes el reloj de Samsung, desactiva **Mostrar la hora** en Ámbar para evitar duplicarlo. Si prefieres el reloj de Ámbar y ClockFace admite un diseño de texto vacío, puedes aplicar ese diseño al reloj del sistema.
+3. La agenda conserva los eventos de día completo, los de varios días, las citas en curso y las próximas citas de hoy. Si no caben, desplaza la lista. Activa **Pasar citas con botones** si LockStar intercepta el gesto. Con más de 30 citas se usan páginas. La agenda se reduce al quedar menos citas.
+4. **Cualquier persona que mire el bloqueo puede ver los títulos, lugares, zona del tiempo y nombres de accesorios.** Desactiva **Mostrar títulos de citas** para mostrar «Ocupado» y la hora. Desactiva **Mostrar detalles** para ocultar lugares y accesorios. Quita ambos widgets si prefieres mantener todos esos datos ocultos.
+
+### Batería automática de accesorios
+
+Para ver las baterías, abre **Ámbar → Batería de accesorios** y pulsa **Permitir dispositivos cercanos**. Basta con ese permiso. Al conectar un accesorio compatible, su nombre y su porcentaje aparecen en la agenda. Al desconectarlo, la fila se ajusta al resto de accesorios. Si no queda ninguna lectura válida, la agenda recupera todo el espacio. La batería del teléfono queda en la barra del sistema.
+
+Ámbar consulta el servicio estándar de batería de Bluetooth LE solo en [conexiones ya activas](https://developer.android.com/reference/android/bluetooth/BluetoothManager#getConnectedDevices(int)). También aprovecha los [avisos de batería de Android](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/heads/main/android/app/src/com/android/bluetooth/btservice/RemoteDevices.java) cuando el sistema los entrega. En Android 17 comprueba las [conexiones clásicas y LE](https://developer.android.com/reference/android/bluetooth/BluetoothDevice#isConnected(int)) y usa una [lectura oportunista](https://developer.android.com/reference/android/bluetooth/BluetoothGattConnectionSettings.Builder#setOpportunisticEnabled(boolean)). En versiones anteriores comprueba la conexión mediante GATT. Algunos accesorios comunican la batería solo a su propia aplicación. En otros casos, el primer nivel llega cuando cambia la carga o al volver a conectar el accesorio.
+
+El acceso se limita a agendas con **Mostrar detalles** activo. Ámbar escucha los cambios de conexión y aprovecha la tarea local del calendario cada 30 minutos. Android puede aplazarla. Descarta los valores que superan una hora en el siguiente redibujado. No busca dispositivos cercanos, ni mantiene una lista de emparejamientos, ni envía lecturas a un servidor. Las lecturas y los identificadores se mantienen en memoria. Para desactivarlo, retira **Dispositivos cercanos** en los permisos de la app o desactiva **Mostrar detalles** en cada agenda.
+
 ## Tiempo local
 
-Tiempo y la cabecera de Casa comparten la previsión de la zona del teléfono. Puedes utilizar Tiempo sin configurar Home Assistant. La consulta está desactivada de inicio.
+Tiempo, el reloj de bloqueo y la cabecera de Casa comparten la previsión de la zona del teléfono. Puedes utilizar Tiempo sin configurar Home Assistant. La consulta está desactivada de inicio.
 
 1. Abre **Ámbar → Tiempo local → Configurar Tiempo** o toca la temperatura del widget.
 2. Lee el aviso y pulsa **Usar ubicación precisa** o **Usar ubicación aproximada**. Confirma la opción en Android. Para pasar de aproximada a precisa, vuelve a pulsar **Usar ubicación precisa**. Si Android omite el aviso, abre **Permisos → Ubicación** en los ajustes de la aplicación y activa la precisión.
@@ -35,7 +58,7 @@ Tiempo y la cabecera de Casa comparten la previsión de la zona del teléfono. P
 
 **Nombre de la zona.** El teléfono identifica el municipio con un índice local de límites de España. En otras zonas busca una población cercana. El resultado depende de la señal y puede variar cerca de un límite municipal. La consulta meteorológica recibe únicamente la posición redondeada. Ámbar cifra la última previsión con su zona y hora. No guarda las coordenadas del móvil, el historial de ubicaciones ni las URL de las consultas.
 
-**Actualización y consumo.** Ámbar pide una lectura puntual a Android. En modo preciso puede recurrir al GPS si las otras fuentes no bastan. Detiene la búsqueda cuando obtiene una lectura útil o vence el plazo. Con permiso en segundo plano y un widget de Tiempo o Casa vinculada, WorkManager programa una sola actualización meteorológica cada 30 minutos. Android puede aplazarla por reposo o ahorro de batería. La app descarta posiciones de más de 10 minutos y lecturas con incertidumbre superior a 20 km. Si falta señal, permiso o red, indica el problema. No muestra la previsión de casa como sustituta. A los 45 minutos solicita retirar la previsión caducada. Si Android retrasa el redibujado, el escritorio puede conservar la imagen anterior hasta la siguiente actualización.
+**Actualización y consumo.** Ámbar pide una lectura puntual a Android. En modo preciso puede recurrir al GPS si las otras fuentes no bastan. Detiene la búsqueda cuando obtiene una lectura útil o vence el plazo. Con permiso en segundo plano y un widget de Tiempo, un reloj de bloqueo o Casa vinculada, WorkManager programa una sola actualización meteorológica cada 30 minutos. Android puede aplazarla por reposo o ahorro de batería. La app descarta posiciones de más de 10 minutos y lecturas con incertidumbre superior a 20 km. Si falta señal, permiso o red, indica el problema. No muestra la previsión de casa como sustituta. A los 45 minutos solicita retirar la previsión caducada. Si Android retrasa el redibujado, el escritorio puede conservar la imagen anterior hasta la siguiente actualización.
 
 ## Conexiones opcionales
 
@@ -76,6 +99,8 @@ La APK de depuración se genera en `app/build/outputs/apk/debug/`. La compilaci�
 
 Para ejecutar las pruebas instrumentadas, usa un emulador limpio y ejecuta `gradle :app:connectedDebugAndroidTest`. La prueba del proveedor de calendario requiere una agenda ficticia y se omite de forma predeterminada.
 
+La prueba `LockWidgetTest` comprueba cómo cambia la agenda en ambos tamaños con cero, uno y dos accesorios simulados. Para probar además los widgets con un anfitrión de Android, usa un emulador desechable y concede el permiso de vincular widgets de prueba. Ejecuta el caso `bothPiecesBindAndUseOnlyTheAndroidPermission` con `-e lockBind true` sin permiso Bluetooth. Repite con `-e lockBind true -e lockAuto true` tras conceder **Dispositivos cercanos**. La compatibilidad de cada accesorio físico depende de los niveles que comunique al sistema.
+
 Ejecuta `WeatherRenderTest` exclusivamente en un emulador Android desechable x86_64 sin cuentas. Cada caso usa el argumento `mockWeather` con uno de estos valores.
 
 - `denied` comprueba el rechazo sin permisos de ubicación.
@@ -87,6 +112,7 @@ Las pruebas usan respuestas meteorológicas ficticias. Los nombres de ejemplo y 
 
 ## Datos y atribución
 
+- La [foto de la demo](https://commons.wikimedia.org/wiki/File:Lake_Mountain_Landscape.jpg) es de Bonnie Moreland y está disponible bajo [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 - Los estados y las previsiones proceden de [Open-Meteo](https://open-meteo.com/). Ámbar traduce y resume los valores.
 - El índice mundial de localidades se genera a partir de [GeoNames](https://www.geonames.org/export/). Descarga [cities5000.zip](https://download.geonames.org/export/dump/cities5000.zip) y ejecuta `python3 tools/weather_places.py /ruta/cities5000.zip`. El script filtra las localidades, normaliza los nombres y redondea sus posiciones.
 - El índice municipal utiliza las [unidades administrativas del IGN](https://api-features.ign.es/collections/administrativeunit). Obra derivada de BDLJE CC-BY 4.0 ign.es. El script simplifica los contornos y conserva los nombres municipales. Para regenerarlo, instala Shapely 2 en un entorno de Python 3 y ejecuta `python3 tools/weather_municipalities.py /ruta/fuera/del/proyecto --download`. Para reutilizar las páginas ya descargadas, omite `--download`.

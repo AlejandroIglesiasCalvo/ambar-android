@@ -42,7 +42,8 @@ object Agenda {
         context: Context,
         from: LocalDate,
         through: LocalDate,
-        includeFinishedToday: Boolean = false
+        includeFinishedToday: Boolean = false,
+        includePlace: Boolean = false
     ): Map<LocalDate, List<Appointment>> {
         if (from.isAfter(through) || !allowed(context)) return emptyMap()
 
@@ -83,7 +84,7 @@ object Agenda {
             val grouped = LinkedHashMap<LocalDate, MutableList<Appointment>>()
             resolver.query(
                 uri,
-                eventProjection,
+                if (includePlace) eventProjection + Events.EVENT_LOCATION else eventProjection,
                 selection,
                 selectionArgs.toTypedArray(),
                 "${Instances.BEGIN} ASC, ${Instances.END} ASC, ${Instances.EVENT_ID} ASC"
@@ -95,6 +96,7 @@ object Agenda {
                 val titleColumn = cursor.getColumnIndexOrThrow(Instances.TITLE)
                 val eventColorColumn = cursor.getColumnIndexOrThrow(Instances.EVENT_COLOR)
                 val calendarColumn = cursor.getColumnIndexOrThrow(Events.CALENDAR_ID)
+                val placeColumn = if (includePlace) cursor.getColumnIndex(Events.EVENT_LOCATION) else -1
 
                 while (cursor.moveToNext()) {
                     val startMillis = cursor.getLong(beginColumn)
@@ -112,7 +114,8 @@ object Agenda {
                         allDay = cursor.getInt(allDayColumn) != 0,
                         title = cursor.getString(titleColumn).orEmpty(),
                         color = eventColor ?: calendarColors[calendarId] ?: DEFAULT_EVENT_COLOR,
-                        calendarId = calendarId
+                        calendarId = calendarId,
+                        place = if (placeColumn < 0) "" else cursor.getString(placeColumn).orEmpty()
                     )
 
                     AgendaLogic.datesCovered(

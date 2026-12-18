@@ -2,14 +2,18 @@ package dev.ambar.widgets
 
 enum class Kind(val title: String, val size: String) {
     TODAY("Hoy", "4 × 2"), MONTH("Calendario", "4 × 6 o 5 × 6"),
-    CLOCK("Reloj y Dot", "3 × 2"), HOME("Casa", "4 × 6 o 3 × 4"), WEATHER("Tiempo", "4 × 2 o 4 × 1")
+    CLOCK("Reloj y Dot", "3 × 2"), HOME("Casa", "4 × 6 o 3 × 4"), WEATHER("Tiempo", "4 × 2 o 4 × 1"),
+    LOCK_CLOCK("Bloqueo · Reloj", "4 × 2"), LOCK_AGENDA("Bloqueo · Agenda", "4 × 3")
 }
 data class Style(
-    val opacity: Int = 95,  // 55 … 100, porcentaje opaco
+    val opacity: Int = 95,  // Opacidad, de 0 a 100 en bloqueo y de 55 a 100 en inicio.
     val scale: Float = 1f,  // 0.85 … 1.15
     val accent: Int = 0xfff2bb72.toInt(),
     val titles: Boolean = true,
-    val details: Boolean = true
+    val details: Boolean = true,
+    val showClock: Boolean = true,
+    val darkInk: Boolean = false,
+    val pageButtons: Boolean = false
 )
 internal fun Kind.defaultStyle(width: Int = 0, height: Int = 0): Style = when (this) {
     Kind.WEATHER, Kind.CLOCK -> Style(opacity = 72)
@@ -17,6 +21,8 @@ internal fun Kind.defaultStyle(width: Int = 0, height: Int = 0): Style = when (t
     // The inner 4-column calendar is wider in launcher units than the cover version.
     Kind.MONTH -> if (isInnerMonth(width, height)) Style(opacity = 80) else Style()
     Kind.TODAY -> Style()
+    Kind.LOCK_CLOCK -> Style(opacity = 0)
+    Kind.LOCK_AGENDA -> Style(opacity = 72)
 }
 internal fun isInnerMonth(width: Int, height: Int): Boolean =
     height > 0 && (width >= 420 || width > height * .70f)

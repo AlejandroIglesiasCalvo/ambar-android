@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import dev.ambar.widgets.CardData
 import dev.ambar.widgets.WidgetDrawing
+import dev.ambar.widgets.isLock
+import dev.ambar.widgets.accessories.AccessorySettings
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -207,6 +209,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                     )
                                     CalendarAccess(state, onAction)
                                     LocalWeatherAccess()
+                                    AccessorySettings()
                                     ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
                                     DotAccess(state.busy, onAction)
                                 } else if (state.editingConnections) {
@@ -216,6 +219,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                     IntroCard()
                                     CalendarAccess(state, onAction)
                                     LocalWeatherAccess()
+                                    AccessorySettings()
                                     DotAccess(state.busy, onAction)
                                 }
                             }
@@ -250,6 +254,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                 ConfiguredWidgets(state.instances, onAction)
                                 CalendarAccess(state, onAction)
                                 LocalWeatherAccess()
+                                AccessorySettings()
                                 DotAccess(state.busy, onAction)
                             }
                         }
@@ -300,7 +305,7 @@ private fun Header(busy: Boolean, modifier: Modifier = Modifier) {
                 color = Ink
             )
             Text(
-                text = "Widgets para tu pantalla de inicio",
+                text = "Widgets de inicio y bloqueo",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MutedInk
             )
@@ -348,6 +353,29 @@ private fun WidgetLibrary(state: UiState, onAction: (UiAction) -> Unit) {
                 enabled = state.pinSupported && !state.busy,
                 onClick = { onAction(UiAction.Pin(kind)) }
             )
+        }
+        SectionHeading(
+            title = "Pantalla de bloqueo",
+            supportingText = "En Samsung, abre LockStar, entra en Widgets de aplicaciones y elige Ámbar. Añade cada pieza por separado."
+        )
+        SurfaceCard {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                listOf(Kind.LOCK_CLOCK, Kind.LOCK_AGENDA).forEach { kind ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        KindIcon(kind, modifier = Modifier.size(40.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(kind.title, style = MaterialTheme.typography.titleSmall, color = Ink)
+                            Text(widgetDescription(kind), style = MaterialTheme.typography.bodySmall, color = MutedInk)
+                        }
+                    }
+                }
+                Text(
+                    "En la pantalla de bloqueo pueden verse títulos, lugares y nombres de accesorios. Puedes ocultarlos en los ajustes de cada pieza.",
+                    color = Amber,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
         }
     }
 }
@@ -452,15 +480,18 @@ private fun InstanceEditor(
             }
 
             LivePreview(instance, style)
+            val maxTransparency = if (instance.kind.isLock) 100 else 45
             SliderSetting(
                 title = "Transparencia del fondo",
-                valueLabel = "${(100 - style.opacity).coerceIn(0, 45)} %",
-                value = (100 - style.opacity).toFloat().coerceIn(0f, 45f),
-                valueRange = 0f..45f,
-                steps = 44,
+                valueLabel = "${(100 - style.opacity).coerceIn(0, maxTransparency)} %",
+                value = (100 - style.opacity).toFloat().coerceIn(0f, maxTransparency.toFloat()),
+                valueRange = 0f..maxTransparency.toFloat(),
+                steps = maxTransparency - 1,
                 enabled = !busy,
                 onValueChange = { transparency ->
-                    onStyleChange(style.copy(opacity = (100 - transparency.roundToInt()).coerceIn(55, 100)))
+                    onStyleChange(
+                        style.copy(opacity = (100 - transparency.roundToInt()).coerceIn(100 - maxTransparency, 100))
+                    )
                 }
             )
 
@@ -502,7 +533,36 @@ private fun InstanceEditor(
                 }
             }
 
-            if (instance.kind == Kind.TODAY || instance.kind == Kind.MONTH) {
+            if (instance.kind == Kind.LOCK_CLOCK) {
+                PreferenceSwitch(
+                    "Mostrar la hora",
+                    "Desactívala si prefieres conservar el reloj de Samsung.",
+                    style.showClock,
+                    !busy
+                ) {
+                    onStyleChange(style.copy(showClock = it))
+                }
+                PreferenceSwitch(
+                    "Texto oscuro",
+                    "Para fondos claros.",
+                    style.darkInk,
+                    !busy
+                ) {
+                    onStyleChange(style.copy(darkInk = it))
+                }
+            }
+            if (instance.kind == Kind.LOCK_AGENDA) {
+                PreferenceSwitch(
+                    "Pasar citas con botones",
+                    "Actívalo si el editor de bloqueo no permite deslizar la lista.",
+                    style.pageButtons,
+                    !busy
+                ) {
+                    onStyleChange(style.copy(pageButtons = it))
+                }
+            }
+
+            if (instance.kind == Kind.TODAY || instance.kind == Kind.MONTH || instance.kind == Kind.LOCK_AGENDA) {
                 PreferenceSwitch(
                     title = "Mostrar títulos de citas",
                     supportingText = "Si lo desactivas, las citas se mostrarán como «Ocupado».",
@@ -735,6 +795,11 @@ private fun LivePreview(instance: Instance, style: Style) {
     val aspect = when (kind) {
         Kind.TODAY, Kind.WEATHER -> 313f/166
         Kind.CLOCK -> 211f/137
+        Kind.LOCK_CLOCK, Kind.LOCK_AGENDA -> remember(instance.id) {
+            val options = android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetOptions(instance.id)
+            val dimensions = dev.ambar.widgets.LockTasks.sizes(kind, options).first()
+            (dimensions.width / dimensions.height).coerceIn(1.05f, 5.2f)
+        }
         Kind.HOME, Kind.MONTH -> remember(instance.id) {
             val options = android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetOptions(instance.id)
             val width = options.getInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
@@ -745,7 +810,11 @@ private fun LivePreview(instance: Instance, style: Style) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Vista previa con datos de ejemplo", style = MaterialTheme.typography.labelMedium, color = MutedInk)
         BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(
-            Brush.linearGradient(listOf(Color(0xFF897154), Color(0xFF3B4D54)))
+            Brush.linearGradient(when {
+                kind == Kind.LOCK_CLOCK && style.darkInk -> listOf(Color(0xFFC9D8F4), Color(0xFFB4C7E4))
+                kind.isLock -> listOf(Color(0xFF185773), Color(0xFF0A3546))
+                else -> listOf(Color(0xFF897154), Color(0xFF3B4D54))
+            })
         ).padding(10.dp), contentAlignment = Alignment.Center) {
             val width = minOf(maxWidth, 224.dp * aspect)
             val height = width / aspect
@@ -756,6 +825,7 @@ private fun LivePreview(instance: Instance, style: Style) {
             AndroidView(
                 factory = { android.widget.FrameLayout(it) },
                 update = { frame ->
+                    if (kind.isLock) frame.removeAllViews()
                     if (frame.childCount == 0) frame.addView(remote.apply(context, frame))
                     else remote.reapply(context, frame.getChildAt(0))
                 },
@@ -797,7 +867,7 @@ private fun DrawScope.drawKindGlyph(kind: Kind) {
     }
 
     when (kind) {
-        Kind.TODAY -> {
+        Kind.TODAY, Kind.LOCK_AGENDA -> {
             roundRect(3f, 4f, 18f, 17f)
             line(3.5f, 9f, 20.5f, 9f)
             line(7f, 2.5f, 7f, 6f)
@@ -818,7 +888,7 @@ private fun DrawScope.drawKindGlyph(kind: Kind) {
                 }
             }
         }
-        Kind.CLOCK -> {
+        Kind.CLOCK, Kind.LOCK_CLOCK -> {
             drawCircle(Amber, 8.8f * scale, point(12f, 12f), style = Stroke(width = 1.8f * scale))
             line(12f, 12f, 12f, 6.5f)
             line(12f, 12f, 16.3f, 14.5f)
@@ -856,6 +926,8 @@ private fun DrawScope.drawKindGlyph(kind: Kind) {
 }
 
 private fun widgetDescription(kind: Kind): String = when (kind) {
+    Kind.LOCK_CLOCK -> "Reloj, fecha y previsión meteorológica"
+    Kind.LOCK_AGENDA -> "Citas de hoy y estado de los accesorios"
     Kind.TODAY -> "Agenda semanal y citas"
     Kind.MONTH -> "Calendario mensual y agenda"
     Kind.CLOCK -> "Hora y acceso a Dot"
@@ -864,6 +936,8 @@ private fun widgetDescription(kind: Kind): String = when (kind) {
 }
 
 private fun detailDescription(kind: Kind): String = when (kind) {
+    Kind.LOCK_CLOCK -> "Muestra el estado del tiempo si hay espacio."
+    Kind.LOCK_AGENDA -> "Puede mostrar lugares de las citas y niveles de batería de los accesorios conectados."
     Kind.HOME -> "Muestra datos de consumo y el estado de los dispositivos configurados."
     Kind.MONTH -> "Muestra indicadores en los días con eventos."
     Kind.TODAY -> "Muestra información adicional de las citas."

@@ -1,0 +1,38 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:layoutDirection="ltr">
+    <FrameLayout android:id="@+id/lock_panel" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:layout_gravity="bottom">
+        <ImageView android:id="@id/lock_back" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY"/>
+        <LinearLayout android:id="@+id/lock_body" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:orientation="vertical">
+            <LinearLayout android:id="@+id/lock_strip" android:layout_width="match_parent" android:layout_height="35dp"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/lock_today" android:layout_width="wrap_content" android:layout_height="match_parent"
+                    android:gravity="center_vertical" android:fontFamily="sans-serif-medium" android:letterSpacing=".14"
+                    android:includeFontPadding="false" android:singleLine="true"/>
+                <TextView android:id="@+id/lock_count" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                    android:layout_marginStart="9dp" android:fontFamily="sans-serif" android:includeFontPadding="false"
+                    android:gravity="end|center_vertical" android:textColor="#E1E9E8" android:maxLines="1" android:ellipsize="end"/>
+                <TextView android:id="@+id/lock_prev" android:layout_width="42dp" android:layout_height="match_parent"
+                    android:gravity="center" android:textColor="#F7F5EF" android:textSize="24sp" android:fontFamily="sans-serif-light"
+                    android:includeFontPadding="false" android:visibility="gone" android:text="@string/lock_previous"/>
+                <TextView android:id="@+id/lock_next" android:layout_width="42dp" android:layout_height="match_parent"
+                    android:gravity="center" android:textColor="#F7F5EF" android:textSize="24sp" android:fontFamily="sans-serif-light"
+                    android:includeFontPadding="false" android:visibility="gone" android:text="@string/lock_next"/>
+            </LinearLayout>
+            <TextView android:id="@+id/lock_line" android:layout_width="match_parent" android:layout_height="1dp"
+                android:background="#30F5F5EA" android:importantForAccessibility="no"/>
+            <TextView android:id="@+id/lock_empty" android:layout_width="match_parent" android:layout_height="0dp"
+                android:layout_weight="1" android:gravity="center_vertical" android:textColor="#F9F7EE"
+                android:ellipsize="end" android:singleLine="true" android:visibility="gone"/>
+            <ListView android:id="@+id/lock_list" android:layout_width="match_parent" android:layout_height="0dp"
+                android:layout_weight="1" android:divider="@null" android:dividerHeight="0dp" android:scrollbars="none"
+                android:overScrollMode="ifContentScrolls" android:visibility="gone"/>
+            <LinearLayout android:id="@+id/lock_static" android:layout_width="match_parent" android:layout_height="0dp"
+                android:layout_weight="1" android:orientation="vertical" android:visibility="gone"/>
+            <LinearLayout android:id="@+id/lock_accessories" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="vertical" android:visibility="gone"/>
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

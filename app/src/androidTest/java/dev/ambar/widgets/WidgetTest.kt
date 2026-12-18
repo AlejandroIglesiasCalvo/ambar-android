@@ -55,6 +55,7 @@ class WidgetTest {
                     Kind.MONTH -> 33
                     Kind.HOME -> 7
                     Kind.WEATHER -> 4
+                    Kind.LOCK_CLOCK, Kind.LOCK_AGENDA -> error("Covered by LockWidgetTest")
                 }
                 assertTrue("$kind controles "+hits.childCount, hits.childCount>=minimum)
                 for(i in 0 until hits.childCount) {
