@@ -1,0 +1,15 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+   android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
+   android:layoutDirection="ltr">
+    <ImageView android:id="@+id/surface" android:layout_width="match_parent" android:layout_height="match_parent"
+       android:scaleType="fitXY" android:importantForAccessibility="no"/>
+    <LinearLayout android:id="@+id/clockline" android:layout_width="match_parent" android:layout_height="wrap_content"
+       android:orientation="horizontal" android:visibility="gone" android:gravity="center" android:importantForAccessibility="noHideDescendants">
+        <TextClock android:id="@+id/hour" android:layout_width="wrap_content" android:layout_height="wrap_content"
+           android:textColor="#F7F5EF" android:format12Hour="h:mm" android:format24Hour="HH:mm"
+           android:letterSpacing="-0.035" android:fontFamily="sans-serif-medium" android:includeFontPadding="false"/>
+        <TextClock android:id="@+id/period" android:layout_width="wrap_content" android:layout_height="wrap_content"
+           android:textColor="#CBC9C4" android:format12Hour=" a" android:format24Hour="" android:includeFontPadding="false" />
+    </LinearLayout>
+    <FrameLayout android:id="@+id/targets" android:layout_width="match_parent" android:layout_height="match_parent"/>
+</FrameLayout>

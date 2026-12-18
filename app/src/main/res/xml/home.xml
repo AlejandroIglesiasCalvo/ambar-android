@@ -1,0 +1,8 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="207dp" android:minHeight="284dp"
+    android:targetCellWidth="3" android:targetCellHeight="4"
+    android:minResizeWidth="168dp" android:minResizeHeight="190dp"
+    android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+    android:initialLayout="@layout/loading" android:previewLayout="@layout/loading"
+    android:description="@string/home_description" android:updatePeriodMillis="0"
+    android:configure="dev.ambar.widgets.MainActivity" android:widgetFeatures="reconfigurable|configuration_optional" />

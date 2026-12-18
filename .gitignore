@@ -1,0 +1,38 @@
+.gradle/
+.kotlin/
+.idea/
+build/
+local.properties
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
+*.iml
+.DS_Store
+# Settings, credentials and local signing material
+.env
+.env.*
+*.local.properties
+keystore.properties
+key.properties
+secrets.properties
+signing.properties
+*.pfx
+*.pem
+*.key
+*.crt
+*.mobileprovision
+google-services.json
+# Generated output, test devices and local Android tools
+captures/
+.externalNativeBuild/
+.cxx/
+*.apks
+*.idsig
+*.log
+*.hprof
+# Generate the standard wrapper locally using the root Gradle task.
+gradlew
+gradlew.bat
+gradle/wrapper/
