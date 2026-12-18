@@ -1,6 +1,8 @@
 package dev.ambar.widgets
 
 import android.appwidget.AppWidgetManager
+import dev.ambar.widgets.weather.LocalWeather
+import dev.ambar.widgets.weather.WeatherRuntime
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -17,7 +19,8 @@ import java.util.Locale
 
 val spanish = Locale.forLanguageTag("es-ES")
 val Kind.isCalendar get() = this == Kind.TODAY || this == Kind.MONTH
-val Kind.isHome get() = this == Kind.HOME || this == Kind.WEATHER
+val Kind.isHome get() = this == Kind.HOME
+val Kind.hasWeather get() = this == Kind.WEATHER || isHome
 val Kind.receiver get() = when (this) {
     Kind.TODAY -> TodayReceiver::class.java
     Kind.MONTH -> MonthReceiver::class.java
@@ -133,7 +136,8 @@ data class CardData(
     val granted: Boolean = false, val linked: Boolean = false,
     val home: HomeSnapshot = HomeSnapshot(), val preview: Boolean = false,
     val error: Boolean = false,
-    val refreshing: Boolean = false
+    val refreshing: Boolean = false,
+    val localWeather: LocalWeather = LocalWeather()
 ) {
     /** The month shows the complete selected day, including appointments that have already ended. */
     fun dayAppointments(): List<Appointment> =
@@ -152,10 +156,14 @@ data class CardData(
         fun load(c: Context, item: Instance): CardData {
             val today = LocalDate.now()
             val date = Store.selected(c, item.id, today)
+            if (item.kind == Kind.WEATHER) {
+                return CardData(item, date, today, localWeather = WeatherRuntime.snapshot(c))
+            }
             if (item.kind.isHome) {
                 val linked = HomeClient.linked(c)
                 return CardData(item, date, today, linked = linked, refreshing = Tasks.manualRefresh,
-                    home = if (linked) HomeClient.snapshot(c) else HomeSnapshot())
+                    home = if (linked) HomeClient.snapshot(c) else HomeSnapshot(),
+                    localWeather = WeatherRuntime.snapshot(c))
             }
             if (!item.kind.isCalendar || !Agenda.allowed(c)) return CardData(item, date, today)
             val range = CalendarRange.of(date, item.kind == Kind.MONTH)
@@ -195,7 +203,9 @@ data class CardData(
                 HomeSnapshot(18.0,350.0,5.5,2,"En la base","Nubes y claros",
                     "Mañana · 12° a 20°",0,System.currentTimeMillis(),false,
                     details = dev.ambar.widgets.home.HouseReadings(150.0,8.0,100.0,25.0,50.0,
-                        75,90,60,date.atTime(9,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())), true)
+                        75,90,60,date.atTime(9,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())), true,
+                localWeather = LocalWeather("Ejemplo", 18.0, "Nubes y claros", 75,
+                    "Mañana · 12° a 20°", System.currentTimeMillis(), ""))
         }
     }
 }

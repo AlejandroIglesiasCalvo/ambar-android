@@ -3,6 +3,7 @@ package dev.ambar.widgets
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import dev.ambar.widgets.weather.WeatherActivity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -497,23 +498,8 @@ private class Panel(
     private fun dashboard() {
         val data = model.home
         val extra = data.details
-        val degrees = number(data.temperature, if (data.temperature?.rem(1.0) == 0.0) 0 else 1)
-        val sky = when (data.weather) {
-            "Parcialmente nublado", "Parcialmente nuboso" -> "Nubes y claros"
-            else -> data.weather ?: "Sin lectura"
-        }
         val link = Links.home(c)
-        val humidity = extra.humidity?.let { "Humedad $it %" }
-        glyph(weatherGlyph(data.weather),49f,56f,49f)
-        text("$degrees°",86f,57f,46f,ink,645,119f,shrink=true)
-        text(sky,211f,if (humidity == null) 57f else 42f,21.5f,ink,605,155f,shrink=true)
-        if (humidity != null) text(humidity,211f,72f,18f,muted,480,156f)
-        glyph("refresh",397f,55f,26f,muted)
-        touch(360f,13f,70f,83f,"Actualizar datos de Casa",command("refresh"),true)
-        val forecast = data.forecast ?: "Previsión no disponible"
-        text(forecast,30f,111f,20f,muted,490,w-60,shrink=true)
-        touch(8f,10f,350f,88f,"Exterior, $degrees grados. $sky. ${humidity.orEmpty()}. Abrir Home Assistant",link)
-        touch(9f,99f,w-18,40f,forecast,link)
+        localHeader(expanded = true)
         stroke(29f,140f,w-29,140f)
 
         fun metric(x: Float, y: Float, caption: String, value: Double?, digits: Int, suffix: String, space: Float) {
@@ -586,20 +572,7 @@ private class Panel(
         if(!model.linked) return linkHouse()
         if (h > 600f) return dashboard()
         val data = model.home
-        val degrees = number(data.temperature)
-        val sky = when (data.weather) {
-            "Parcialmente nublado", "Parcialmente nuboso" -> "Nubes y claros"
-            else -> data.weather ?: "Sin lectura"
-        }
-        // Lead with the weather and forecast. One tap opens this dashboard in Companion.
-        glyph(weatherGlyph(data.weather), 43f, 50f, 46f)
-        text("$degrees°", 76f, 50f, 41f, ink, 620, 83f, shrink=true)
-        text(sky, 156f, 51f, 17.5f, ink, 570, 92f, shrink=true)
-        refresh(273f,50f)
-        val forecast = data.forecast ?: "Previsión no disponible"
-        center(forecast, w/2, 94f, 16.7f, muted, 505, w-39)
-        touch(8f,9f,237f,68f,"Exterior, $degrees grados. $sky. Abrir Home Assistant",Links.home(c))
-        touch(10f,78f,w-20,39f,forecast,Links.home(c))
+        localHeader(expanded = false)
         stroke(22f,118f,w-22,118f)
         val power=number(data.watts)
         val energy=number(data.kwh,1)
@@ -639,59 +612,86 @@ private class Panel(
         }
         status(386f)
     }
+    private val local get() = model.localWeather.let {
+        if (it.available && !it.fresh(System.currentTimeMillis()))
+            dev.ambar.widgets.weather.LocalWeather(problem = "Previsión caducada") else it
+    }
+    private val weatherLabel get() = with(local) {
+        if (available) "Zona de $place, ${number(degrees)} grados. $sky. $tomorrow"
+        else "Tiempo no disponible. $problem"
+    }
+
+    /** Only the weather band changes. All domestic metrics and controls keep their own geometry. */
+    private fun localHeader(expanded: Boolean) {
+        val data = local
+        val link = WeatherActivity.intent(c)
+        val quick = WeatherActivity.intent(c, refresh = true)
+        val sky = if (data.available) data.sky else "Sin previsión"
+        val place = if (data.available) data.place else data.problem
+        val forecast = if (data.available) data.tomorrow else "Toca para configurar Tiempo"
+        val temp = if (data.available) "${number(data.degrees)}°" else "—"
+        val humidity = data.humidity?.let { " · $it %" }.orEmpty()
+        if (expanded) {
+            glyph(weatherGlyph(data.sky), 49f, 56f, 49f)
+            text(temp, 86f, 57f, 46f, ink, 645, 119f, shrink = true)
+            text(place, 205f, 39f, 20.5f, accent, 605, 158f, shrink = true)
+            text(sky + humidity, 205f, 71f, 18f, muted, 500, 158f, shrink = true)
+            glyph("refresh", 397f, 55f, 26f, muted)
+            touch(360f, 13f, 70f, 83f, "Actualizar datos de Casa", command("refresh"), true)
+            text(forecast, 30f, 111f, 20f, muted, 490, w - 60, shrink = true)
+            touch(8f, 10f, 350f, 83f, weatherLabel, link)
+            touch(9f, 94f, w - 18, 45f, "Actualizar tiempo local. $forecast", quick)
+        } else {
+            glyph(weatherGlyph(data.sky), 43f, 50f, 46f)
+            text(temp, 76f, 50f, 41f, ink, 620, 79f, shrink = true)
+            text(place, 154f, 34f, 16.5f, accent, 580, 94f, shrink = true)
+            text(sky, 154f, 60f, 16f, ink, 520, 94f, shrink = true)
+            refresh(273f, 50f)
+            center(forecast, w/2, 94f, 16.7f, muted, 505, w-39)
+            touch(8f, 9f, 237f, 68f, weatherLabel, link)
+            touch(10f, 78f, w-20, 39f, "Actualizar tiempo local. $forecast", quick)
+        }
+    }
+
     private fun weather() {
         val today = model.today
-        val label = (if (model.preview) "Ejemplo · " else dayName(today).cap() + ", ") +
-            today.dayOfMonth + " " + monthName(today).take(3) + "."
-        val data = model.home
-        val temp = number(data.temperature) + "°"
-        val condition = data.weather ?: "Sin lectura"
-        val summary = "Exterior, $temp. $condition"
-        val updated = freshness(c, data)
-        val problem = !model.refreshing && (data.stale || data.partial ||
-            data.updated <= 0L || System.currentTimeMillis() - data.updated !in 0L..45 * 60_000L)
-        val stateColor = if (problem) 0xffff7e77.toInt() else 0xff97d8ad.toInt()
-        val state = if (model.refreshing) "Actualizando" else updated
+        val label = (if (model.preview) "Ejemplo · " else dayName(today).cap() + ", ") + today.dayOfMonth + " " + monthName(today).take(3) + "."
+        val data = local
+        val temp = if (data.available) "${number(data.degrees)}°" else "—"
+        val place = if (data.available) data.place else data.problem
+        val stateColor = if (data.available) 0xff97d8ad.toInt() else 0xffff7e77.toInt()
+        val open = WeatherActivity.intent(c)
+        val quick = WeatherActivity.intent(c, refresh = true)
+        val action = "Actualizar tiempo local. $weatherLabel"
 
         if (h < 120f) {
-            // One row on One UI. Retain the date and Dot even without a Home Assistant session.
             dot(374f, 28f, 105f, 48f, 10f)
             text(label, 158f, 35f, 21f, ink, 640, 205f, shrink = true)
             touch(150f, 0f, 210f, 53f, "Abrir calendario, $label", Agenda.open(c, today))
-            if (!model.linked) {
-                glyph("cloud", 76f, 51f, 55f)
-                text("Vincular Casa", 158f, 69f, 19f, accent, 560, 204f)
-                touch(2f, 54f, 358f, 48f, "Vincular Home Assistant en Ámbar", Links.settings(c))
-                return
-            }
-            glyph(weatherGlyph(data.weather), 44f, 51f, 41f)
+            glyph(weatherGlyph(data.sky), 44f, 51f, 41f)
             text(temp, 73f, 51f, 38f, ink, 620, 73f, shrink = true)
-            text(condition, 158f, 69f, 19f, ink, 510, 146f, shrink = true)
-            touch(0f, 5f, 149f, 94f, "$summary. $state", Links.home(c))
+            text(place, 158f, 69f, 19f, if (data.available) ink else accent, 510, 146f, shrink = true)
+            touch(0f, 5f, 149f, 94f, weatherLabel, open)
+            touch(150f, 54f, 150f, 50f, weatherLabel, open)
             circle(334f, 71f, 5f, stateColor)
-            touch(303f, 54f, 57f, 50f, "Actualizar datos de Casa. $state", command("refresh"), true)
+            touch(303f, 54f, 57f, 50f, action, quick)
             return
         }
 
-        // Two-row footprint, with a shallower card aligned to the top of the desktop.
+        // Preserve the shallow top-aligned card, date, Dot and transparent wallpaper area.
         text(label, 25f, 39f, 24.5f, ink, 675, 226f, shrink = true)
         touch(4f, 2f, 247f, 70f, "Abrir calendario, $label", Agenda.open(c, today))
         dot(374f, 16f, 105f, 46f, 10f)
-        if (!model.linked) {
-            glyph("cloud", 55f, 109f, 50f)
-            text("Vincular Home Assistant", 104f, 109f, 24f, ink, 580, 360f, shrink = true)
-            touch(6f, 74f, w-12, 86f, "Vincular Home Assistant en Ámbar", Links.settings(c))
-            return
-        }
-
         circle(318f, 39f, 5.2f, stateColor)
-        touch(254f, 2f, 109f, 70f, "Actualizar datos de Casa. $state", command("refresh"), true)
-        glyph(weatherGlyph(data.weather), 54f, 110f, 56f)
+        touch(254f, 2f, 109f, 70f, action, quick)
+        glyph(weatherGlyph(data.sky), 54f, 110f, 56f)
         text(temp, 94f, 108f, 51f, ink, 615, 104f, shrink = true)
-        text(condition, 208f, if (style.details) 93f else 108f, 23f, ink, 610, 266f, shrink = true)
-        val forecast = data.forecast ?: "Previsión no disponible"
-        if (style.details) text(forecast, 208f, 128f, 18f, 0xffe6e3df.toInt(), 490, 266f, shrink = true)
-        touch(4f, 74f, 198f, 88f, summary, Links.home(c))
-        touch(204f, 74f, 288f, 88f, if (style.details) forecast else "Ver Casa de un vistazo", Links.home(c))
+        val details = style.details && data.available
+        text(place, 207f, if (details) 80f else 95f, 20.5f, accent, 615, 266f, shrink = true)
+        text(if (data.available) data.sky else "Toca para configurar", 207f, if (details) 108f else 125f,
+            20f, ink, 560, 266f, shrink = true)
+        if (details) text(data.tomorrow, 207f, 136f, 17.8f, 0xffe6e3df.toInt(), 490, 266f, shrink = true)
+        touch(4f, 74f, 198f, 88f, weatherLabel, open)
+        touch(204f, 74f, 288f, 88f, weatherLabel, open)
     }
 }

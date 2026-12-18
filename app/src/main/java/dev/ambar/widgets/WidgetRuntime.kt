@@ -1,6 +1,7 @@
 package dev.ambar.widgets
 
 import android.appwidget.AppWidgetManager
+import dev.ambar.widgets.weather.WeatherRuntime
 import android.appwidget.AppWidgetProvider
 import android.os.Bundle
 import android.content.BroadcastReceiver
@@ -139,6 +140,8 @@ object Tasks {
     fun sync(c: Context, exclude: Set<Int> = emptySet(), migrate: Boolean = false) {
         val widgets = Store.widgets(c).filterNot { it.id in exclude }
         val work = WorkManager.getInstance(c)
+        WeatherRuntime.sync(c, widgets.any { it.kind == Kind.WEATHER } ||
+            (widgets.any { it.kind.isHome } && HomeClient.linked(c)))
         if (widgets.any { it.kind.isCalendar } && Agenda.allowed(c)) {
             observe(c)
             work.enqueueUniquePeriodicWork(EVENT_JOB, ExistingPeriodicWorkPolicy.KEEP,
@@ -148,7 +151,7 @@ object Tasks {
             work.cancelUniqueWork(EVENT_JOB)
             work.cancelUniqueWork(EVENTS)
         }
-        if (widgets.any { it.kind.isHome } && HomeClient.linked(c)) {
+        if (widgets.any { it.kind.isHome } && HomeClient.linked(c) && Connections.read(c).ready) {
             val policy = if (migrate) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP
             work.enqueueUniquePeriodicWork(HOUSE_JOB, policy,
                 PeriodicWorkRequestBuilder<HomeWorker>(30, TimeUnit.MINUTES)
@@ -220,7 +223,7 @@ class HomeWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, args) 
     companion object { const val FROM_TAP = "user_requested" }
     override suspend fun doWork(): Result {
         val c = applicationContext
-        if (Store.widgets(c).none { it.kind.isHome } || !HomeClient.linked(c)) {
+        if (Store.widgets(c).none { it.kind.isHome } || !HomeClient.linked(c) || !Connections.read(c).ready) {
             Tasks.sync(c)
             return Result.success()
         }
@@ -250,7 +253,8 @@ class CalendarWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, ar
         // When Android defers network jobs offline, also age the cached timestamp on this local
         // tick. This never starts a network request or schedules a separate alarm.
         val stale = Store.widgets(c).any { it.kind.isHome } && HomeClient.linked(c) && HomeClient.snapshot(c).stale
-        Tasks.redraw(c) { it.kind.isCalendar || (stale && it.kind.isHome) }
+        Tasks.redraw(c) { it.kind.isCalendar || it.kind == Kind.WEATHER ||
+            (it.kind.isHome && (stale || !WeatherRuntime.snapshot(c).available)) }
         Tasks.sync(c)
         return Result.success()
     }

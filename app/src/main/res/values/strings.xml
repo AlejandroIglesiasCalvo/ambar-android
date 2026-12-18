@@ -9,7 +9,7 @@
     <string name="month_description">Mes y agenda desplazable del día. Incluye Dot en la pantalla interior.</string>
     <string name="clock_description">Hora, fecha y acceso a Dot en ChatGPT.</string>
     <string name="home_description">Temperatura, consumo y estado de casa.</string>
-    <string name="weather_description">Fecha, previsión de Home Assistant y acceso a Dot en ChatGPT.</string>
+    <string name="weather_description">Fecha, previsión de tu zona y acceso a Dot en ChatGPT.</string>
     <string name="wait">Ámbar</string>
     <color name="graphite">#202123</color>
     <style name="Theme.Ambar" parent="@android:style/Theme.Material.NoActionBar">

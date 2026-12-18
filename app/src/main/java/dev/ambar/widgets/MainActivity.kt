@@ -1,6 +1,7 @@
 package dev.ambar.widgets
 
 import android.Manifest
+import dev.ambar.widgets.weather.WeatherRuntime
 import android.app.Application
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
@@ -70,6 +71,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.update()
+        val app = applicationContext
+        if (WeatherRuntime.enabled(app)) lifecycleScope.launch(Dispatchers.IO) {
+            WeatherRuntime.sync(app, WeatherRuntime.needed(app))
+            if (!WeatherRuntime.allowed(app) || !WeatherRuntime.locationOn(app)) WeatherRuntime.age(app)
+        }
     }
     private fun resultIntent() = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, configureId)
     private fun act(action: UiAction) {

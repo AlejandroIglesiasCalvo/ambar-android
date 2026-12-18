@@ -45,7 +45,7 @@ data class Connections(val values: Map<String, String> = emptyMap()) {
 
     companion object {
         val fields = listOf(
-            "HA_URL", "DASHBOARD_PATH", "DOT_URL", "TEMPERATURE_ENTITY", "WEATHER_ENTITY",
+            "HA_URL", "DASHBOARD_PATH", "DOT_URL",
             "POWER_ENTITY", "PLUG_POWER_ENTITY", "ENERGY_ENTITY", "ENERGY_ATTRIBUTE",
             "YESTERDAY_ATTRIBUTE", "MONTH_ATTRIBUTE", "INVOICE_ATTRIBUTE", "PROJECTED_ATTRIBUTE",
             "COUNTER_ENTITY", "COUNTER_LABEL", "VACUUM_ENTITY", "VACUUM_LABEL",

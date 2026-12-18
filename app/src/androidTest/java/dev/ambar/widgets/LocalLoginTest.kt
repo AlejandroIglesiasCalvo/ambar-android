@@ -27,7 +27,7 @@ class LocalLoginTest {
         assumeTrue(Connections.read(context).values.isEmpty())
         try {
             assertTrue(Connections.persist(context, Connections(mapOf(
-                "HA_URL" to "https://example.invalid", "WEATHER_ENTITY" to "weather.demo"
+                "HA_URL" to "https://example.invalid", "POWER_ENTITY" to "sensor.demo"
             ))))
             runBlocking {
                 withTimeout(12_000) {

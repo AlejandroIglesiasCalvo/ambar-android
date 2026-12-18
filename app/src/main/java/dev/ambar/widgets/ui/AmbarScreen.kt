@@ -206,6 +206,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                         onCancel = { onAction(UiAction.Cancel) }
                                     )
                                     CalendarAccess(state, onAction)
+                                    LocalWeatherAccess()
                                     ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
                                     DotAccess(state.busy, onAction)
                                 } else if (state.editingConnections) {
@@ -214,6 +215,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                     ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
                                     IntroCard()
                                     CalendarAccess(state, onAction)
+                                    LocalWeatherAccess()
                                     DotAccess(state.busy, onAction)
                                 }
                             }
@@ -247,6 +249,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                 WidgetLibrary(state, onAction)
                                 ConfiguredWidgets(state.instances, onAction)
                                 CalendarAccess(state, onAction)
+                                LocalWeatherAccess()
                                 DotAccess(state.busy, onAction)
                             }
                         }
@@ -627,6 +630,22 @@ private fun StatusLine(label: String, positive: Boolean) {
             style = MaterialTheme.typography.bodyMedium,
             color = if (positive) Success else Amber
         )
+    }
+}
+
+@Composable
+private fun LocalWeatherAccess() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    SurfaceCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeading(title = "Tiempo local")
+            Text("Elige ubicación precisa o aproximada para la previsión de ambas pantallas.",
+                style = MaterialTheme.typography.bodyMedium, color = MutedInk)
+            FilledTonalButton(
+                onClick = { context.startActivity(dev.ambar.widgets.weather.WeatherActivity.intent(context)) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Configurar Tiempo") }
+        }
     }
 }
 

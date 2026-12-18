@@ -13,6 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Separate keys keep a logout from erasing the user's connection settings. */
 internal object HomeVault : EncryptedStore("ambar_home_vault", "dev.ambar.widgets.home.v1")
+internal object WeatherVault : EncryptedStore("ambar_local_weather", "dev.ambar.widgets.weather.v1")
 internal object ConnectionVault : EncryptedStore("ambar_connections", "dev.ambar.widgets.connections.v1")
 
 internal open class EncryptedStore(private val preferencesName: String, private val keyAlias: String) {

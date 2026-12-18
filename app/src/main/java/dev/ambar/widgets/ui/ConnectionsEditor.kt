@@ -55,8 +55,6 @@ private val ConnectionFields = listOf(
         help = "Opcional. Enlace HTTPS con la ruta /dots o /dots/.",
         keyboardType = KeyboardType.Uri
     ),
-    ConnectionFieldSpec("TEMPERATURE_ENTITY", "Entidad de temperatura", "Entidad de Home Assistant en minúsculas."),
-    ConnectionFieldSpec("WEATHER_ENTITY", "Entidad meteorológica", "Entidad de Home Assistant en minúsculas."),
     ConnectionFieldSpec("POWER_ENTITY", "Entidad de potencia", "Entidad de Home Assistant en minúsculas."),
     ConnectionFieldSpec("PLUG_POWER_ENTITY", "Potencia del enchufe", "Entidad de Home Assistant en minúsculas."),
     ConnectionFieldSpec("ENERGY_ENTITY", "Entidad de energía diaria", "Entidad de Home Assistant en minúsculas."),
@@ -107,11 +105,6 @@ private val ConnectionGroups = listOf(
         description = "Dirección del servidor, ruta del panel y acceso opcional a Dot.",
         keys = listOf("HA_URL", "DASHBOARD_PATH", "DOT_URL"),
         initiallyExpanded = true
-    ),
-    ConnectionGroup(
-        title = "Temperatura y tiempo",
-        description = "Entidades que aportan temperatura y condiciones meteorológicas.",
-        keys = listOf("TEMPERATURE_ENTITY", "WEATHER_ENTITY")
     ),
     ConnectionGroup(
         title = "Energía",

@@ -123,7 +123,7 @@ object HomeClient {
         }
     }
 
-    /** Refreshes only configured Home Assistant entities and optional weather forecast data. */
+    /** Refreshes only configured Home Assistant entities. */
     suspend fun refresh(context: Context, minimumAgeMs: Long = 0): Boolean = operationMutex.withLock {
         withContext(Dispatchers.IO) {
             val app = context.applicationContext
@@ -251,23 +251,8 @@ object HomeClient {
 
         val allStatesFetched = requestedEntities.all { results[it]?.state != null }
         val anyStateFetched = requestedEntities.any { results[it]?.state != null }
-        val weatherEntity = configuration.weatherEntity
-        val weatherResult = weatherEntity?.let { results[it] }
-        val weatherState = weatherResult?.state?.state
-        val weatherAttributes = weatherResult?.takeIf { it.status == 200 }?.state?.attributes
-        val shouldFetchForecast = weatherEntity != null && HomeValueParser.weatherCondition(weatherState) != null
-        val forecastResponse = if (shouldFetchForecast) {
-            fetchForecast(context, configuration, currentCredentials.accessToken, weatherEntity!!)
-        } else {
-            null
-        }
-        val forecast = forecastResponse?.let { HomeValueParser.forecast(it, weatherEntity!!) }
         val energy = configuration.energyEntity?.let { results[it]?.state }
         val counter = configuration.counterEntity?.let { results[it]?.state }
-        val temperature = configuration.temperatureEntity?.let { results[it] }
-            ?.takeIf { it.status == 200 }?.state?.state
-            .let { HomeValueParser.weatherTemperature(it, weatherAttributes) }
-            ?: previous.temperature
         val issueGroups = configuration.issuesEntity?.let { results[it]?.state?.attributes }
             ?.let { attributes -> HomeValueParser.attributeText(attributes, configuration.issuesAttribute) }
             ?.let(HouseReadings::issueNames)
@@ -283,16 +268,14 @@ object HomeClient {
                 invoiceAttribute = configuration.invoiceAttribute,
                 projectedAttribute = configuration.projectedAttribute,
                 plugs = configuration.plugPowerEntity?.let { results[it]?.state?.state },
-                humidity = HomeValueParser.weatherHumidity(weatherAttributes)?.toString(),
+                humidity = null,
                 mopBattery = configuration.vacuumBatteryEntity?.let { results[it]?.state?.state },
                 bellBattery = configuration.bellBatteryEntity?.let { results[it]?.state?.state },
                 visits = HomeValueParser.count(counter?.state),
                 lastChange = counter?.changed
             ).copy(issueGroups = issueGroups)
         }
-        val forecastMissing = shouldFetchForecast && forecast == null
         val next = HomeSnapshot(
-            temperature = temperature,
             watts = stateValue(results, configuration.powerEntity, previous.watts) {
                 HomeValueParser.number(it)
             },
@@ -307,16 +290,12 @@ object HomeClient {
             mop = stateValue(results, configuration.vacuumEntity, previous.mop) {
                 HomeValueParser.vacuumState(it)
             },
-            weather = stateValue(results, configuration.weatherEntity, previous.weather) {
-                HomeValueParser.weatherCondition(it)
-            },
-            forecast = forecast ?: previous.forecast,
             issues = stateValue(results, configuration.issuesEntity, previous.issues) {
                 HomeValueParser.count(it)
             },
             updated = if (anyStateFetched) System.currentTimeMillis() else previous.updated,
             stale = !anyStateFetched,
-            partial = anyStateFetched && (!allStatesFetched || forecastMissing),
+            partial = anyStateFetched && !allStatesFetched,
             details = extra
         )
         if (!configurationStillCurrent(context, configuration)) return false
@@ -325,32 +304,6 @@ object HomeClient {
         root.put(SNAPSHOT_CONFIG_KEY, configuration.fingerprint)
         val saved = HomeVault.save(context, root)
         return saved && anyStateFetched
-    }
-
-    private fun fetchForecast(
-        context: Context,
-        configuration: Configuration,
-        accessToken: String,
-        weatherEntity: String
-    ): JSONObject? {
-        val response = httpRequest(
-            context,
-            configuration,
-            path = "/api/services/weather/get_forecasts?return_response",
-            method = "POST",
-            bearerToken = accessToken,
-            jsonBody = JSONObject()
-                .put("entity_id", weatherEntity)
-                .put("type", "daily")
-                .toString()
-        ) ?: return null
-        if (response.status !in 200..299) return null
-        return parseJson(response.body)?.let { responseJson ->
-            val serviceResponse = responseJson.optJSONObject("service_response") ?: return@let null
-            val weather = serviceResponse.optJSONObject(weatherEntity) ?: return@let null
-            if (weather.optJSONArray("forecast") == null) return@let null
-            JSONObject().put("result", JSONObject().put("response", serviceResponse))
-        }
     }
 
     private fun <T> stateValue(
@@ -558,7 +511,8 @@ object HomeClient {
 
     private fun configuration(context: Context): Configuration? {
         val connections = Connections.read(context.applicationContext)
-        if (!connections.ready || connections.validationError() != null) return null
+        // An older installation with only a weather entity must still be able to revoke its session.
+        if (connections.validationError() != null || (!connections.ready && !linked(context))) return null
         val baseUrl = validatedHttpsBase(connections["HA_URL"]) ?: return null
         val fingerprintInput = Connections.fields.sorted().joinToString("\n") { key ->
             "$key=${connections[key]}"
@@ -571,12 +525,10 @@ object HomeClient {
         return Configuration(
             baseUrl = baseUrl,
             fingerprint = fingerprint,
-            temperatureEntity = entity("TEMPERATURE_ENTITY"),
             powerEntity = entity("POWER_ENTITY"),
             energyEntity = entity("ENERGY_ENTITY"),
             counterEntity = entity("COUNTER_ENTITY"),
             vacuumEntity = entity("VACUUM_ENTITY"),
-            weatherEntity = entity("WEATHER_ENTITY"),
             issuesEntity = entity("ISSUES_ENTITY"),
             plugPowerEntity = entity("PLUG_POWER_ENTITY"),
             vacuumBatteryEntity = entity("VACUUM_BATTERY_ENTITY"),
@@ -655,12 +607,10 @@ object HomeClient {
     private data class Configuration(
         val baseUrl: String,
         val fingerprint: String,
-        val temperatureEntity: String?,
         val powerEntity: String?,
         val energyEntity: String?,
         val counterEntity: String?,
         val vacuumEntity: String?,
-        val weatherEntity: String?,
         val issuesEntity: String?,
         val plugPowerEntity: String?,
         val vacuumBatteryEntity: String?,
@@ -673,12 +623,10 @@ object HomeClient {
         val issuesAttribute: String
     ) {
         fun stateEntities(expanded: Boolean): List<String> = listOfNotNull(
-            temperatureEntity,
             powerEntity,
             energyEntity,
             counterEntity,
             vacuumEntity,
-            weatherEntity,
             issuesEntity,
             plugPowerEntity.takeIf { expanded },
             vacuumBatteryEntity.takeIf { expanded },

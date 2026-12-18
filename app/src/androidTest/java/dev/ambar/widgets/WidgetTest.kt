@@ -71,7 +71,7 @@ class WidgetTest {
                     val actions = (0 until hits.childCount).map { hits.getChildAt(it).contentDescription.toString() }
                     assertTrue(actions.contains("Abrir Dot en ChatGPT"))
                     assertTrue(actions.any { it.startsWith("Abrir calendario, Viernes, 18 may.") })
-                    assertTrue(actions.any { it.startsWith("Actualizar datos de Casa") })
+                    assertTrue(actions.any { it.startsWith("Actualizar tiempo local") })
                     if (height >= 166) {
                         assertEquals("El fondo debe quedar visible", 0, result.getPixel(w/2,h*9/10))
                         assertTrue(android.graphics.Color.alpha(result.getPixel(w/2, h/15)) in 170..200)
@@ -118,11 +118,11 @@ class WidgetTest {
     @Test fun coverUsesJustATappableStatusDotForNetworkState() {
         instrumentation.runOnMainSync {
             val sample = CardData.sample(Kind.WEATHER).copy(preview = false)
-            val ok = sample.home
-            for ((reading, green) in listOf(ok to true, ok.copy(partial=true) to false,
-                ok.copy(stale=true) to false, ok.copy(updated=0) to false)) {
+            val ok = sample.localWeather
+            for ((reading, green) in listOf(ok to true, ok.copy(problem="Sin permiso de ubicación") to false,
+                ok.copy(problem="Sin red") to false, ok.copy(updated=0) to false)) {
                 for ((width,height) in listOf(376 to 210, 313 to 67)) {
-                    val widget = WidgetDrawing.render(context, sample.copy(home=reading),
+                    val widget = WidgetDrawing.render(context, sample.copy(localWeather=reading),
                         width.toFloat(), height.toFloat()).apply(context, AppWidgetHostView(context))
                     val image = (widget.findViewById<android.widget.ImageView>(R.id.surface)
                         .drawable as android.graphics.drawable.BitmapDrawable).bitmap
@@ -146,7 +146,9 @@ class WidgetTest {
                 val labels = (0 until targets.childCount).map { targets.getChildAt(it).contentDescription.toString() }
                 assertTrue(labels.any { it.startsWith("Abrir calendario") })
                 assertTrue("Abrir Dot en ChatGPT" in labels)
-                assertTrue(labels.any { it.startsWith("Vincular Home Assistant") })
+                assertTrue(labels.none { it.contains("Home Assistant") })
+                assertTrue(labels.any { it.startsWith("Actualizar tiempo local") })
+                assertTrue(labels.any { it.contains(model.localWeather.place) })
             }
         }
     }
