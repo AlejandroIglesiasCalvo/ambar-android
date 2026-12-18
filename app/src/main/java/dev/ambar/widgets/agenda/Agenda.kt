@@ -41,7 +41,8 @@ object Agenda {
     fun read(
         context: Context,
         from: LocalDate,
-        through: LocalDate
+        through: LocalDate,
+        includeFinishedToday: Boolean = false
     ): Map<LocalDate, List<Appointment>> {
         if (from.isAfter(through) || !allowed(context)) return emptyMap()
 
@@ -110,7 +111,8 @@ object Agenda {
                         end = endMillis,
                         allDay = cursor.getInt(allDayColumn) != 0,
                         title = cursor.getString(titleColumn).orEmpty(),
-                        color = eventColor ?: calendarColors[calendarId] ?: DEFAULT_EVENT_COLOR
+                        color = eventColor ?: calendarColors[calendarId] ?: DEFAULT_EVENT_COLOR,
+                        calendarId = calendarId
                     )
 
                     AgendaLogic.datesCovered(
@@ -127,7 +129,7 @@ object Agenda {
             val today = LocalDate.now(zone)
             val now = System.currentTimeMillis()
             grouped.mapValues { (date, appointments) ->
-                AgendaLogic.sortForDate(appointments, date, today, now)
+                AgendaLogic.sortForDate(appointments, date, today, now, includeFinishedToday)
             }
         } catch (_: SecurityException) {
             emptyMap()

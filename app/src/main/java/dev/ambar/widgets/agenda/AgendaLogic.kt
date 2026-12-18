@@ -11,21 +11,30 @@ import java.util.Locale
 internal object AgendaLogic {
     private val spanish = Locale.forLanguageTag("es-ES")
 
-    /** Dates touched by a half-open event interval. All-day intervals use UTC calendar dates. */
+    /** CalendarContract end is exclusive. All-day timestamps represent UTC calendar dates. */
+    fun occupiedRange(
+        startMillis: Long,
+        endMillis: Long,
+        allDay: Boolean,
+        zone: ZoneId
+    ): ClosedRange<LocalDate>? {
+        if (endMillis < startMillis) return null
+        val eventZone = if (allDay) ZoneOffset.UTC else zone
+        val finalInstant = if (endMillis > startMillis) endMillis - 1 else startMillis
+        val firstDate = Instant.ofEpochMilli(startMillis).atZone(eventZone).toLocalDate()
+        val lastDate = Instant.ofEpochMilli(finalInstant).atZone(eventZone).toLocalDate()
+        return (firstDate..lastDate).takeUnless { it.isEmpty() }
+    }
+
     fun datesCovered(
         startMillis: Long,
         endMillis: Long,
         allDay: Boolean,
         zone: ZoneId
     ): List<LocalDate> {
-        if (endMillis < startMillis) return emptyList()
-
-        val eventZone = if (allDay) ZoneOffset.UTC else zone
-        val finalInstant = if (endMillis > startMillis) endMillis - 1 else startMillis
-        val firstDate = Instant.ofEpochMilli(startMillis).atZone(eventZone).toLocalDate()
-        val lastDate = Instant.ofEpochMilli(finalInstant).atZone(eventZone).toLocalDate()
-        if (lastDate.isBefore(firstDate)) return emptyList()
-
+        val range = occupiedRange(startMillis, endMillis, allDay, zone) ?: return emptyList()
+        val firstDate = range.start
+        val lastDate = range.endInclusive
         val dates = ArrayList<LocalDate>()
         var date = firstDate
         while (!date.isAfter(lastDate)) {
@@ -45,15 +54,16 @@ internal object AgendaLogic {
         return unique.values.toList()
     }
 
-    /** Today shows active and future appointments; other dates retain every instance. */
+    /** The monthly grid keeps the last day of an overnight event after its end time. */
     fun sortForDate(
         appointments: Iterable<Appointment>,
         date: LocalDate,
         today: LocalDate,
-        nowMillis: Long
+        nowMillis: Long,
+        includeFinishedToday: Boolean = false
     ): List<Appointment> {
         val unique = distinct(appointments)
-        val visible = if (date == today) {
+        val visible = if (date == today && !includeFinishedToday) {
             unique.filter { it.allDay || it.end > nowMillis }
         } else {
             unique

@@ -11,14 +11,17 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Encrypted storage for OAuth credentials, pending PKCE data, and the widget snapshot. */
-internal object HomeVault {
-    private const val PREFERENCES = "ambar_home_vault"
-    private const val PAYLOAD = "encrypted_payload"
-    private const val KEY_ALIAS = "dev.ambar.widgets.home.v1"
-    private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val IV_BYTES = 12
-    private const val TAG_BITS = 128
+/** Separate keys keep a logout from erasing the user's connection settings. */
+internal object HomeVault : EncryptedStore("ambar_home_vault", "dev.ambar.widgets.home.v1")
+internal object ConnectionVault : EncryptedStore("ambar_connections", "dev.ambar.widgets.connections.v1")
+
+internal open class EncryptedStore(private val preferencesName: String, private val keyAlias: String) {
+    private companion object {
+        const val PAYLOAD = "encrypted_payload"
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val IV_BYTES = 12
+        const val TAG_BITS = 128
+    }
 
     private val lock = Any()
 
@@ -59,7 +62,7 @@ internal object HomeVault {
             try {
                 val store = KeyStore.getInstance("AndroidKeyStore")
                 store.load(null)
-                if (store.containsAlias(KEY_ALIAS)) store.deleteEntry(KEY_ALIAS)
+                if (store.containsAlias(keyAlias)) store.deleteEntry(keyAlias)
             } catch (_: Exception) {
                 // The encrypted payload is already gone. A later login can recreate the key.
             }
@@ -67,17 +70,17 @@ internal object HomeVault {
     }
 
     private fun preferences(context: Context) = context.applicationContext
-        .getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        .getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val existing = store.getKey(KEY_ALIAS, null) as? SecretKey
+        val existing = store.getKey(keyAlias, null) as? SecretKey
         if (existing != null) return existing
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
+                keyAlias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)

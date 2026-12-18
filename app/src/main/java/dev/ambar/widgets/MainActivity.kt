@@ -10,6 +10,10 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.browser.customtabs.CustomTabsIntent
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeoutOrNull
+import java.lang.ref.WeakReference
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +27,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import dev.ambar.widgets.agenda.Agenda
 import dev.ambar.widgets.home.HomeClient
+import dev.ambar.widgets.home.HomeVault
 import dev.ambar.widgets.ui.AmbarScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,13 +51,16 @@ class MainActivity : ComponentActivity() {
         val editing = if (configureId > 0) configureId else intent.getIntExtra("editWidget", -1)
         if (configureId > 0) setResult(RESULT_CANCELED, resultIntent())
         vm.update()
+        if (intent.getBooleanExtra("missingChat", false)) vm.tell("Instala ChatGPT para abrir Dot.")
         if (savedInstanceState == null && editing > 0) {
             val item = vm.state.instances.firstOrNull { it.id == editing }
             if (item != null) vm.edit(item) else if (configureId > 0) { finish(); return }
         }
         setContent {
             val state = vm.state
-            BackHandler(state.editing != null) { act(UiAction.Cancel) }
+            BackHandler(state.editing != null || state.editingConnections) {
+                act(if (state.editingConnections) UiAction.CancelConnections else UiAction.Cancel)
+            }
             AmbarScreen(state, ::act)
         }
         if (savedInstanceState == null && configureId < 0) {
@@ -77,14 +85,34 @@ class MainActivity : ComponentActivity() {
                 else vm.tell("Ajustes guardados")
             }
             UiAction.Cancel -> if (configureId > 0) finish() else vm.edit(null)
+            UiAction.EditConnections -> vm.editConnections(true)
+            UiAction.CancelConnections -> vm.editConnections(false)
+            is UiAction.SaveConnections -> vm.saveConnections(action.value)
             UiAction.Calendar -> if (Agenda.allowed(this)) {
                 startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.parse("package:" + packageName)))
             } else calendar.launch(Manifest.permission.READ_CALENDAR)
             UiAction.Dot -> try {
-                startActivity(Links.dot(this))
+                val intent = Links.dot(this)
+                if (intent.getBooleanExtra("missingChat", false)) vm.tell("Instala ChatGPT para abrir Dot.")
+                else startActivity(intent)
             } catch (_: ActivityNotFoundException) { vm.tell("Instala ChatGPT para abrir Dot.") }
-            UiAction.Login, UiAction.Refresh, UiAction.Logout -> vm.account(action)
+            UiAction.Login -> {
+                val owner = WeakReference(this)
+                vm.account(action) { auth ->
+                    val activity = owner.get()?.takeUnless { it.isDestroyed || it.isFinishing }
+                        ?: throw IllegalStateException("Actividad no disponible")
+                    val height = activity.windowManager.currentWindowMetrics.bounds.height()
+                    val tab = CustomTabsIntent.Builder()
+                        .setInitialActivityHeightPx((height * .87f).toInt())
+                        .setShowTitle(true)
+                        .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+                        .build()
+                    tab.launchUrl(activity, auth)
+                }
+            }
+            UiAction.StopLogin -> vm.cancelLogin()
+            UiAction.Refresh, UiAction.Logout -> vm.account(action)
             UiAction.Dismiss -> vm.tell(null)
             is UiAction.Pin -> {
                 val manager = AppWidgetManager.getInstance(this)
@@ -123,6 +151,7 @@ class Dashboard(private val app: Application) : AndroidViewModel(app) {
         val linked = HomeClient.linked(app)
         val last = if (linked) HomeClient.snapshot(app) else null
         state = state.copy(instances = Store.widgets(app), calendar = Agenda.allowed(app), linked = linked,
+            connections = Connections.read(app),
             pinSupported = AppWidgetManager.getInstance(app).isRequestPinAppWidgetSupported,
             homeStatus = when {
                 last == null -> "Sin vincular"
@@ -138,22 +167,69 @@ class Dashboard(private val app: Application) : AndroidViewModel(app) {
             Tasks.redraw(app) { target == null || it.id == target }
         }
     }
-    fun account(action: UiAction) {
-        if (state.busy) return
-        state = state.copy(busy = true, message = null)
+    fun editConnections(edit: Boolean) {
+        if (edit && (state.busy || state.linked || state.linking)) return
+        state = state.copy(editingConnections = edit, connectionError = null, message = null)
+    }
+
+    fun saveConnections(draft: Connections) {
+        if (!state.editingConnections || state.busy || state.linking || HomeClient.linked(app)) return
+        val candidate = draft.normalized()
+        val error = candidate.validationError()
+        if (error != null) {
+            state = state.copy(connectionError = error)
+            return
+        }
+        state = state.copy(busy = true, connectionError = null)
         viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                if (HomeClient.linked(app)) false else {
+                    if (Connections.read(app) != candidate) HomeVault.clear(app, removeKey = true)
+                    Connections.persist(app, candidate)
+                }
+            }
+            state = state.copy(busy = false, editingConnections = !saved,
+                connectionError = if (saved) null else "No se pudieron guardar las conexiones en el dispositivo.")
+            update()
+            if (saved) {
+                tell(if (candidate.values.isEmpty()) "Conexiones vacías" else "Conexiones guardadas")
+                refreshWidgets()
+            }
+        }
+    }
+
+    private var operation: Job? = null
+
+    fun cancelLogin() {
+        if (state.linking) operation?.cancel()
+    }
+
+    fun account(action: UiAction, openBrowser: ((android.net.Uri) -> Unit)? = null) {
+        if (state.busy || state.editingConnections) return
+        if (action == UiAction.Login && !state.connections.ready) {
+            editConnections(true)
+            return
+        }
+        state = state.copy(busy = true, linking = action == UiAction.Login, message = null)
+        operation = viewModelScope.launch {
             val message = try {
                 when (action) {
                     UiAction.Login -> {
-                        val accepted = LocalLogin.link(app) { uri ->
-                            app.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        val outcome = LoginService.during(app) {
+                            withTimeoutOrNull(159_000L) {
+                                val accepted = LocalLogin.link(app, requireNotNull(openBrowser))
+                                if (!accepted) {
+                                    "No se completó el acceso. Pulsa Vincular Home Assistant para iniciar otro intento."
+                                } else {
+                                    state = state.copy(linking = false, message = "Leyendo los datos de Casa…")
+                                    if (withContext(Dispatchers.IO) { HomeClient.refresh(app) }) {
+                                        "Casa vinculada y actualizada"
+                                    } else "Casa vinculada. Falta recibir la primera lectura."
+                                }
+                            }
                         }
-                        when {
-                            !accepted -> "No se completó el acceso a Home Assistant. Vuelve a intentarlo."
-                            withContext(Dispatchers.IO) { HomeClient.refresh(app) } -> "Casa vinculada y actualizada"
-                            else -> "Casa vinculada. Falta recibir la primera lectura."
-                        }
+                        outcome ?: if (HomeClient.linked(app)) "Casa vinculada. Actualiza para comprobar los datos."
+                            else "La autorización ha caducado. Pulsa Vincular Home Assistant para repetirla."
                     }
                     UiAction.Logout -> {
                         withContext(Dispatchers.IO) { HomeClient.logout(app) }
@@ -162,9 +238,12 @@ class Dashboard(private val app: Application) : AndroidViewModel(app) {
                     else -> if (withContext(Dispatchers.IO) { HomeClient.refresh(app) }) "Casa actualizada"
                         else "No se ha podido actualizar Casa. Comprueba la conexión."
                 }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { "No se pudo completar la conexión con Home Assistant." }
-            state = state.copy(busy = false, message = message)
+            } catch (e: CancellationException) {
+                state = state.copy(busy = false, linking = false, message = "Vinculación cancelada.")
+                update()
+                throw e
+            } catch (_: Exception) { "No se pudo completar la conexión con Home Assistant." }
+            state = state.copy(busy = false, linking = false, message = message)
             update()
             refreshWidgets()
         }

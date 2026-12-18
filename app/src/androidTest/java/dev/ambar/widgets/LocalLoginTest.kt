@@ -24,19 +24,22 @@ class LocalLoginTest {
         assumeTrue(android.os.Build.FINGERPRINT.contains("generic") ||
             android.os.Build.MODEL.contains("sdk_gphone") || android.os.Build.PRODUCT.contains("sdk"))
         assumeTrue(HomeVault.load(context)?.length()==0)
+        assumeTrue(Connections.read(context).values.isEmpty())
         try {
+            assertTrue(Connections.persist(context, Connections(mapOf(
+                "HA_URL" to "https://example.invalid", "WEATHER_ENTITY" to "weather.demo"
+            ))))
             runBlocking {
                 withTimeout(12_000) {
                     var redirected: Uri? = null
                     var callbackChecks: kotlinx.coroutines.Deferred<Boolean>? = null
-                    val fixture = Uri.Builder().scheme("https").authority("example.invalid").build()
-                    val result = LocalLogin.link(context, fixture) { url ->
+                    val result = LocalLogin.link(context) { url ->
                         val client = Uri.parse(url.getQueryParameter("client_id"))
                         val callback = Uri.parse(url.getQueryParameter("redirect_uri"))
                         val state = requireNotNull(url.getQueryParameter("state"))
                         assertEquals("S256", url.getQueryParameter("code_challenge_method"))
                         assertEquals("https",url.scheme)
-                        assertEquals(fixture.host, url.host)
+                        assertEquals("example.invalid",url.host)
                         assertEquals("127.0.0.1", callback.host)
                         assertEquals(client.port, callback.port)
                         assertTrue(callback.port > 0)
@@ -63,6 +66,9 @@ class LocalLoginTest {
                     assertTrue(runCatching { Socket("127.0.0.1",port).close() }.isFailure)
                 }
             }
-        } finally { HomeVault.clear(context,true) }
+        } finally {
+            HomeVault.clear(context,true)
+            Connections.persist(context, Connections())
+        }
     }
 }

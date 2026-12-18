@@ -28,17 +28,32 @@ val Kind.receiver get() = when (this) {
 fun Context.component(kind: Kind) = ComponentName(this, kind.receiver)
 
 object Links {
+    private const val CHAT = "com.openai.chatgpt"
+    private const val COMPANION = "io.homeassistant.companion.android"
+
     fun dot(context: Context): Intent {
-        val app = "com.openai.chatgpt"
-        if (BuildConfig.DOT_URL.isNotBlank()) {
-            val link = Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.DOT_URL))
-                .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(app)
+        val url = Connections.read(context)["DOT_URL"]
+        if (url.isNotEmpty()) {
+            val link = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(CHAT)
             if (link.resolveActivity(context.packageManager) != null) return link
         }
-        return context.packageManager.getLaunchIntentForPackage(app)
-            ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app)
+        return context.packageManager.getLaunchIntentForPackage(CHAT)
+            ?: settings(context).putExtra("missingChat", true)
     }
-    fun home() = Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.HA_URL + BuildConfig.DASHBOARD_PATH))
+
+    fun home(context: Context): Intent {
+        val config = Connections.read(context)
+        if (!config.ready) return settings(context)
+        val path = config["DASHBOARD_PATH"]
+        val manager = context.packageManager
+        if (path.isNotEmpty()) {
+            val native = Intent(Intent.ACTION_VIEW, Uri.parse("homeassistant://navigate$path"))
+                .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(COMPANION)
+            if (native.resolveActivity(manager) != null) return native
+        } else manager.getLaunchIntentForPackage(COMPANION)?.let { return it }
+        return Intent(Intent.ACTION_VIEW, Uri.parse(config["HA_URL"] + path))
+    }
     fun clock(context: Context): Intent =
         context.packageManager.getLaunchIntentForPackage("com.sec.android.app.clockpackage")
             ?: Intent(AlarmClock.ACTION_SHOW_ALARMS)
@@ -52,11 +67,21 @@ object Store {
     fun widgets(c: Context): List<Instance> {
         val mgr = AppWidgetManager.getInstance(c)
         return Kind.entries.flatMap { kind ->
-            mgr.getAppWidgetIds(c.component(kind)).map { id -> Instance(id, kind, style(c, id)) }
+            mgr.getAppWidgetIds(c.component(kind)).map { id ->
+                // Read the host size for this particular instance, not the current display.
+                // Both calendars are refreshed while the other screen is folded away.
+                val options = if (kind == Kind.MONTH) mgr.getAppWidgetOptions(id) else null
+                val inner = options?.let {
+                    val width = it.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+                    val height = it.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+                    if (width > 0 && height > 0) isInnerMonth(width, height) else null
+                }
+                Instance(id, kind, style(c, id, kind, inner), inner)
+            }
         }
     }
-    private fun style(c: Context, id: Int) = with(prefs(c)) {
-        val default = Style()
+    private fun style(c: Context, id: Int, kind: Kind, inner: Boolean?) = with(prefs(c)) {
+        val default = if (inner == true) Style(opacity = 80) else kind.defaultStyle()
         Style(
             getInt("$id.opacity", default.opacity).coerceIn(55, 100),
             getFloat("$id.scale", default.scale).coerceIn(.85f, 1.15f),
@@ -107,8 +132,13 @@ data class CardData(
     val events: Map<LocalDate, List<Appointment>> = emptyMap(),
     val granted: Boolean = false, val linked: Boolean = false,
     val home: HomeSnapshot = HomeSnapshot(), val preview: Boolean = false,
-    val error: Boolean = false
+    val error: Boolean = false,
+    val refreshing: Boolean = false
 ) {
+    /** The month shows the complete selected day, including appointments that have already ended. */
+    fun dayAppointments(): List<Appointment> =
+        dev.ambar.widgets.agenda.AgendaLogic.distinct(events[selected].orEmpty())
+
     /** Fill gaps in the compact Today widget with clearly dated upcoming appointments. */
     fun upcoming(limit: Int): List<Pair<LocalDate, Appointment>> {
         val window = if (instance.kind == Kind.TODAY && selected == today) 0..7 else 0..0
@@ -124,20 +154,22 @@ data class CardData(
             val date = Store.selected(c, item.id, today)
             if (item.kind.isHome) {
                 val linked = HomeClient.linked(c)
-                return CardData(item, date, today, linked = linked,
+                return CardData(item, date, today, linked = linked, refreshing = Tasks.manualRefresh,
                     home = if (linked) HomeClient.snapshot(c) else HomeSnapshot())
             }
             if (!item.kind.isCalendar || !Agenda.allowed(c)) return CardData(item, date, today)
             val range = CalendarRange.of(date, item.kind == Kind.MONTH)
             val through = if (item.kind == Kind.TODAY && date == today) today.plusDays(7) else range.last
-            val events = runCatching { Agenda.read(c, range.first, through) }
+            val events = runCatching {
+                Agenda.read(c, range.first, through, includeFinishedToday = item.kind == Kind.MONTH)
+            }
             return CardData(item, date, today, events.getOrDefault(emptyMap()), granted = true,
                 error = events.isFailure)
         }
 
-        /** Synthetic data for the system widget picker only. */
+        /** Synthetic data for the widget picker and local style previews only. */
         fun sample(kind: Kind): CardData {
-            val date = LocalDate.of(2026, 12, 18)
+            val date = LocalDate.of(2035, 5, 18)
             fun slot(day: Int, hour: Int, name: String, color: Int): Appointment {
                 val start = date.withDayOfMonth(day).atTime(hour, if (hour == 20) 15 else 30)
                     .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -148,11 +180,22 @@ data class CardData(
             val v = 0xffbeabed.toInt()
             val events = listOf(1,3,5,7,9,10,12,14,15,16,19,21,23,24,26,29,31).associate {
                 date.withDayOfMonth(it) to listOf(slot(it,11,"Cita",listOf(a,b,v)[it%3]))
-            } + (date to listOf(slot(18,10,"Revisión de diseño",a),
-                slot(18,17,"Partido de pádel",b),slot(18,20,"Concierto acústico",v)))
-            return CardData(Instance(-1, kind), date, date, events, true, true,
-                HomeSnapshot(13.0,428.0,6.4,2,"En la base","Nubes y claros",
-                    "Mañana · 8° a 15°",0,System.currentTimeMillis(),false), true)
+            } + (date to listOf(slot(18,10,"Taller de dibujo",a),
+                slot(18,17,"Club de lectura",b),slot(18,20,"Cine de verano",v)))
+            val sampleEvents = if (kind == Kind.MONTH) {
+                val start = date.withDayOfMonth(14).atStartOfDay(java.time.ZoneOffset.UTC)
+                val shift = Appointment(-100, start.toInstant().toEpochMilli(),
+                    start.plusDays(7).toInstant().toEpochMilli(), true, "Festival", b)
+                events + (14..20).associate { n ->
+                    val d = date.withDayOfMonth(n)
+                    d to listOf(shift) + events[d].orEmpty()
+                }
+            } else events
+            return CardData(Instance(-1, kind), date, date, sampleEvents, true, true,
+                HomeSnapshot(18.0,350.0,5.5,2,"En la base","Nubes y claros",
+                    "Mañana · 12° a 20°",0,System.currentTimeMillis(),false,
+                    details = dev.ambar.widgets.home.HouseReadings(150.0,8.0,100.0,25.0,50.0,
+                        75,90,60,date.atTime(9,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())), true)
         }
     }
 }

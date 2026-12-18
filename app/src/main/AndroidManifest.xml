@@ -1,9 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <queries>
         <package android:name="com.openai.chatgpt" />
+        <package android:name="io.homeassistant.companion.android" />
         <package android:name="com.samsung.android.calendar" />
         <package android:name="com.sec.android.app.clockpackage" />
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>
@@ -19,6 +21,9 @@
             </intent-filter>
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
         </activity>
+        <activity android:name=".EventActivity" android:exported="false"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <service android:name=".LoginService" android:foregroundServiceType="shortService" android:exported="false" />
         <receiver android:name=".WidgetAction" android:exported="false"/>
         <receiver android:name=".Changes" android:exported="false">
             <intent-filter>

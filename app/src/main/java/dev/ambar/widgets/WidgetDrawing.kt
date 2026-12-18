@@ -20,8 +20,11 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.core.graphics.ColorUtils
 import dev.ambar.widgets.agenda.Agenda
+import dev.ambar.widgets.agenda.CalendarBand
+import dev.ambar.widgets.agenda.calendarBands
+import dev.ambar.widgets.agenda.Appointment
+import dev.ambar.widgets.agenda.monthMarkers
 import dev.ambar.widgets.home.HomeSnapshot
-import dev.ambar.widgets.home.HomeClient
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -61,10 +64,11 @@ internal object WidgetDrawing {
         val width = ((widthDp.takeIf { it.isFinite() && it >= 60 } ?: w) * density).roundToInt()
         val height = ((heightDp.takeIf { it.isFinite() && it >= 48 } ?: h) * density).roundToInt()
         val (rw, rh) = when (kind) {
-            Kind.TODAY, Kind.WEATHER -> 497f to 228f
+            Kind.TODAY -> 497f to 228f
+            Kind.WEATHER -> 497f to if (height < width * .28f) 104f else 166f
             Kind.MONTH -> 518f to 624f
             Kind.CLOCK -> 307f to 188f
-            Kind.HOME -> 307f to 415f
+            Kind.HOME -> if (height >= width * 1.44f && data.instance.style.details) 440f to 680f else 307f to 415f
         }
         return Panel(context, data, width, height, rw, rh).render()
     }
@@ -88,7 +92,10 @@ private class Panel(
     private val accent = style.accent
     private val dark = 0xff21190e.toInt()
     private val sx = width / w
-    private val sy = height / h
+    // Keep the bottom of the launcher's two-row cell clear of the wallpaper illustration.
+    // The full-size transparent bitmap keeps One UI's touch coordinates aligned.
+    private val sy = if (item.kind == Kind.WEATHER) min(height / h, sx) else height / h
+    private val paintedHeight = sy * h
     private val unit = min(sx, sy)
     // Keep the bitmap below 6 MiB even when stretched across a large unfolded screen.
     private val ratio = min(1.0, kotlin.math.sqrt(1_500_000.0 / (width.toDouble() * height))).toFloat()
@@ -100,17 +107,18 @@ private class Panel(
 
     fun render(): RemoteViews {
         val alpha = (255 * style.opacity / 100).coerceIn(0,255)
-        p.shader = LinearGradient(0f,0f,width*.7f,height*.82f,
+        p.shader = LinearGradient(0f,0f,width*.7f,paintedHeight*.82f,
             Color.argb(alpha, 49, 48, 47), Color.argb(alpha, 27, 29, 31), Shader.TileMode.CLAMP)
-        canvas.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),37*unit,37*unit,p)
+        canvas.drawRoundRect(0f,0f,width.toFloat(),paintedHeight,37*unit,37*unit,p)
         p.shader = null
         p.color = 0x25ffffff
         p.style = Paint.Style.STROKE
         p.strokeWidth = unit
-        canvas.drawRoundRect(1f, 1f, width-1f, height-1f, 37*unit, 37*unit, p)
+        canvas.drawRoundRect(1f, 1f, width-1f, paintedHeight-1f, 37*unit, 37*unit, p)
         p.style = Paint.Style.FILL
         rv.removeAllViews(R.id.targets)
         rv.setViewVisibility(R.id.clockline, View.GONE)
+        rv.setViewVisibility(R.id.day_list, View.GONE)
         when (item.kind) {
             Kind.TODAY -> today()
             Kind.MONTH -> month()
@@ -134,7 +142,9 @@ private class Panel(
             p.textSize *= (max*sx/p.measureText(clean)).coerceAtLeast(.76f)
         }
         val visible = TextUtils.ellipsize(clean,p,max*sx,TextUtils.TruncateAt.END).toString()
+        if (style.opacity < 85 && color != dark) p.setShadowLayer(1.7f * unit, 0f, .8f * unit, 0x66000000)
         canvas.drawText(visible, x*sx, y*sy-(p.ascent()+p.descent())*.5f, p)
+        p.clearShadowLayer()
         return p.measureText(visible)/sx
     }
     private fun center(s: String,x: Float,y: Float,size: Float,color: Int=ink,weight: Int=500,max: Float=w) =
@@ -176,7 +186,6 @@ private class Panel(
             "plus" -> { path(12,5,12,19);path(5,12,19,12) }
             "prev" -> path(15,6,9,12,15,18)
             "next" -> path(9,6,15,12,9,18)
-            "arrow" -> { path(6,18,18,6,18,16);path(8,6,18,6) }
             "voice" -> listOf(2f,6f,9f,5.5f,2.5f).forEachIndexed { index, length ->
                 val pos=3f+index*4.5f
                 l(pos,12-length,pos,12+length)
@@ -190,10 +199,15 @@ private class Panel(
             }
             "bolt" -> path(14,2,3,14,11,14,10,22,21,10,13,10,14,2)
             "chart" -> {path(5,20,5,13);path(12,20,12,4);path(19,20,19,9)}
-            "cat" -> {
-                val face=Path().apply { moveTo(3f,3f);lineTo(9f,6f);quadTo(12f,5f,15f,6f)
-                    lineTo(21f,3f);lineTo(21f,13f);cubicTo(21f,24f,3f,24f,3f,13f);close() }
-                canvas.drawPath(face,p);path(8,12,8,13);path(16,12,16,13);path(11,16,13,16)
+            "bell" -> {
+                val bell=Path().apply { moveTo(4f,18f);quadTo(6f,16f,6f,10f)
+                    cubicTo(6f,1f,18f,1f,18f,10f);quadTo(18f,16f,20f,18f);close() }
+                canvas.drawPath(bell,p)
+                path(10,21,14,21)
+            }
+            "counter" -> {
+                path(9,4,6,20);path(18,4,15,20)
+                path(4,9,21,9);path(3,15,20,15)
             }
             "mop" -> {
                 canvas.drawCircle(12f,12f,9.3f,p);canvas.drawCircle(12f,8f,2.25f,p)
@@ -238,97 +252,162 @@ private class Panel(
     }
     private fun command(action: String, date: LocalDate? = null) =
         Intent(c, WidgetAction::class.java).setAction(action).putExtra("widget",item.id)
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             .apply { if (date!=null) putExtra("day",date.toEpochDay()) }
     private fun select(x: Float,y: Float,ww: Float,hh: Float,label: String,day: LocalDate) =
         touch(x,y,ww,hh,label,command("select",day),true)
-    private fun dot(x: Float,y: Float,ww: Float,hh: Float,compact: Boolean) {
+    private fun dot(x: Float,y: Float,ww: Float,hh: Float, hitPadding: Float = 0f) {
         val mix=ColorUtils.blendARGB(0xff222122.toInt(),accent,.21f)
         val tint=ColorUtils.blendARGB(accent,Color.WHITE,.23f)
         round(x,y,ww,hh,hh/2,mix)
         val cx=x+ww/2
         val cy=y+hh/2
-        if(compact) {
-            glyph("voice",cx-22,cy,24f,tint)
-            center(if (BuildConfig.DOT_URL.isBlank()) "GPT" else "Dot",cx+17,cy,21f,tint,640,46f)
-        } else {
-            glyph("voice",cx-73,cy,28f,tint)
-            center(if (BuildConfig.DOT_URL.isBlank()) "ChatGPT" else "Abrir Dot",cx,cy,22f,tint,620,113f)
-            glyph("arrow",cx+75,cy,23f,tint)
-        }
-        touch(x,y,ww,hh,if (BuildConfig.DOT_URL.isBlank()) "Abrir ChatGPT" else "Abrir Dot en ChatGPT",Links.dot(c))
+        glyph("voice",cx-22,cy,24f,tint)
+        center("Dot",cx+17,cy,21f,tint,640,46f)
+        touch(x-hitPadding,y-hitPadding,ww+hitPadding*2,hh+hitPadding*2,"Abrir Dot en ChatGPT",Links.dot(c))
     }
     private fun String.cap() = replaceFirstChar { it.titlecase(spanish) }
     private fun dayName(d: LocalDate) = d.dayOfWeek.getDisplayName(TextStyle.FULL,spanish)
     private fun monthName(d: LocalDate) = d.month.getDisplayName(TextStyle.FULL,spanish)
-    private fun dayCell(d: LocalDate,cx: Float,cy: Float,cellW: Float,cellH: Float,small: Boolean,week: Boolean) {
+    private fun markerColor(color: Int): Int {
+        val opaque = color or 0xff000000.toInt()
+        return if (ColorUtils.calculateLuminance(opaque) < .10)
+            ColorUtils.blendARGB(opaque, Color.WHITE, .32f) else opaque
+    }
+
+    private fun dayCell(
+        d: LocalDate, cx: Float, top: Float, cellW: Float, cellH: Float,
+        week: Boolean, bands: List<CalendarBand> = emptyList(), lanes: Int = 0,
+        events: List<Appointment> = model.events[d].orEmpty()
+    ) {
         val active = d == date
         val today = d == model.today
-        val events = model.events[d].orEmpty()
-        val r = if (small || week) 16.8f else 19.5f
-        if(active) circle(cx,cy,r,accent)
-        else if(today) {
+        val small = week || cellH < 51f
+        val cy = top + if (week) 38f else cellH * when (lanes) {
+            0 -> .46f
+            1 -> .405f
+            else -> .35f
+        }
+        val dotsY = if (week) cy + 21f else top + cellH * .905f
+        val r = min(if (small) 16.8f else 19.5f,
+            if (lanes == 2) cellH * .295f * sy / unit else cellH * .35f * sy / unit)
+        if (active) circle(cx,cy,r,accent)
+        else if (today) {
             p.style=Paint.Style.STROKE
             p.strokeWidth=unit*1.65f
             circle(cx,cy,r,accent)
             p.style=Paint.Style.FILL
         }
         val color = when { active -> dark; today -> accent; !week && d.month != date.month -> faded; else -> ink }
-        center(d.dayOfMonth.toString(),cx,cy,if (small||week) 20f else 22f,color,if(active) 720 else 520,32f)
-        if(style.details) {
-            val count=min(events.size,3)
-            for(i in 0 until count) {
-                val shade=events[i].color or 0xff000000.toInt()
-                val visible=if (ColorUtils.calculateLuminance(shade) < .10) ColorUtils.blendARGB(shade,Color.WHITE,.32f) else shade
-                circle(cx+(i-(count-1)*.5f)*8,cy+(if (week) 21f else if (small) 21f else 24f),2.65f,visible)
+        center(d.dayOfMonth.toString(),cx,cy,if (small) 20f else 22f,color,if(active) 720 else 520,32f)
+        if (style.details) {
+            val dots = events.filterNot { e -> bands.any { it.appointment == e } }.take(3)
+            dots.forEachIndexed { index, event ->
+                circle(cx + (index - (dots.size - 1) * .5f) * 8, dotsY, 2.65f, markerColor(event.color))
             }
         }
+        val count = if (model.granted) ", " + events.size + (if (events.size == 1) " cita" else " citas") else ""
+        val daily = bands.count { it.appointment !in model.events[d].orEmpty() }
+        val duration = (if (daily > 0) ", guardias consecutivas" else "") + when (bands.size - daily) {
+            0 -> ""
+            1 -> ", un evento de varios días"
+            else -> ", ${bands.size - daily} eventos de varios días"
+        }
         val label = (if(today) "Hoy, " else "") + dayName(d)+" "+d.dayOfMonth+" de "+monthName(d)+
-            (if (active) ", seleccionado" else "") + if(model.granted) ", "+events.size+(if (events.size==1) " cita" else " citas") else ""
-        select(cx-cellW/2, if(week) 60f else cy-cellH/2, cellW, cellH, label, d)
+            (if (active) ", seleccionado" else "") + count + duration
+        select(cx-cellW/2, top, cellW, cellH, label, d)
+    }
+
+    private fun band(band: CalendarBand, top: Float, row: Float, cell: Float, lanes: Int) {
+        // Extend continuations to the grid edge. Round endpoints mark the actual first and last day.
+        val start = 21f + (band.firstColumn + if (band.continuesBefore) .015f else .24f) * cell
+        val end = 21f + (band.lastColumn + if (band.continuesAfter) .985f else .76f) * cell
+        val y = top + row * (if (lanes == 1) .765f else .69f + .105f * band.lane)
+        val color = markerColor(band.appointment.color)
+        val thickness = if (lanes == 1) 3.8f else 2.9f
+        stroke(start, y, end, y, color, thickness)
+        if (!band.continuesBefore) circle(start, y, thickness * .74f, color)
+        if (!band.continuesAfter) circle(end, y, thickness * .74f, color)
     }
 
     private fun today() {
-        val label=dayName(date).cap()+", "+date.dayOfMonth+" "+monthName(date).take(3)+"."
+        val label = (if (model.preview) "Ejemplo · " else dayName(date).cap()+", ")+date.dayOfMonth+" "+monthName(date).take(3)+"."
         text(label,25f,35f,25f,ink,680,278f,shrink=true)
         touch(8f,5f,294f,55f,"Abrir calendario, "+label,Agenda.open(c,date))
         glyph("plus",337f,35f,27f,ink)
         touch(306f,5f,61f,55f,"Crear cita",Agenda.create(c,date))
-        dot(372f,13f,107f,44f,true)
+        dot(372f,13f,107f,44f)
         val start = CalendarRange.of(date,false).first
         val cell = (w-30)/7f
         for(i in 0..6) {
             val day=start.plusDays(i.toLong())
             val cx=15f+(i+.5f)*cell
             center("LMXJVSD"[i].toString(),cx,71f,15f,if(date==day) accent else muted,570)
-            dayCell(day,cx,98f,cell,68f,true,true)
+            dayCell(day,cx,60f,cell,68f,week = true)
         }
         stroke(23f,130f,474f,130f)
         agenda(25f,154f,37f,2)
     }
     private fun month() {
-        val mw=text(monthName(date).cap(),28f,47f,31f,ink,680,210f,shrink=true)
-        text(date.year.toString(),38f+mw,48f,26f,muted,430,105f)
-        select(10f,8f,355f,66f,"Volver a hoy",model.today)
+        val density = c.resources.displayMetrics.density
+        val inner = item.innerMonth ?: isInnerMonth((width / density).roundToInt(), (height / density).roundToInt())
+        if (inner) {
+            text(monthName(date).cap(),28f,37f,32f,ink,680,220f,shrink=true)
+            val week = date.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+            text("${date.year}  ·  Semana $week",29f,68f,17.5f,muted,495,224f,shrink=true)
+            select(10f,5f,242f,81f,"Volver a hoy",model.today)
+            dot(263f,23f,111f,48f,9f)
+        } else {
+            val mw=text(monthName(date).cap(),28f,47f,31f,ink,680,210f,shrink=true)
+            text(date.year.toString(),38f+mw,48f,26f,muted,430,105f)
+            select(10f,8f,355f,66f,"Volver a hoy",model.today)
+        }
         glyph("prev",421f,48f,26f,ink)
         select(390f,8f,56f,66f,"Mes anterior",CalendarRange.shift(date,-1))
         glyph("next",472f,48f,26f,ink)
         select(446f,8f,62f,66f,"Mes siguiente",CalendarRange.shift(date,1))
         val days=CalendarRange.of(date,true)
         val cell=(w-42f)/7f
-        val row=298f/days.rows
-        for(i in 0..6) center("LMXJVSD"[i].toString(),21+(i+.5f)*cell,98f,16f,muted,500)
-        for(i in 0 until days.rows*7){
-            val day=days.first.plusDays(i.toLong())
-            dayCell(day,21+(i%7+.5f)*cell,115+(i/7+.5f)*row,cell,row,days.rows==6,false)
+        val gridHeight = if (inner) 262f else 298f
+        val row = gridHeight / days.rows
+        for(i in 0..6) center("LMXJVSD"[i].toString(),21+(i+.5f)*cell,99f,16f,muted,500)
+        val markers = if (style.details) monthMarkers(model.events) else model.events
+        val bands = if (style.details) calendarBands(days.first, days.rows, markers) else emptyList()
+        for (week in 0 until days.rows) {
+            val segments = bands.filter { it.week == week }
+            val lanes = (segments.maxOfOrNull { it.lane } ?: -1) + 1
+            val top = 115f + week * row
+            for (column in 0..6) {
+                val day = days.first.plusDays(week * 7L + column)
+                val visible = segments.filter { column in it.firstColumn..it.lastColumn }
+                dayCell(day, 21 + (column + .5f) * cell, top, cell, row, false, visible, lanes, markers[day].orEmpty())
+            }
+            segments.forEach { band(it, top, row, cell, lanes) }
         }
-        stroke(24f,423f,w-24,423f)
-        val label=(if(date==model.today) "Hoy, "+dayName(date) else dayName(date).cap())+" "+date.dayOfMonth
-        text(label,27f,456f,24f,ink,660,390f,shrink=true)
-        touch(9f,425f,410f,59f,"Abrir calendario, "+label,Agenda.open(c,date))
-        circle(477f,456f,20f,0x12ffffff)
-        glyph("plus",477f,456f,24f)
-        touch(438f,425f,69f,59f,"Crear cita",Agenda.create(c,date))
-        agenda(27f,501f,40f,3)
+        val divider = 125f + gridHeight
+        val heading = divider + 32f
+        stroke(24f,divider,w-24,divider)
+        val label = if (model.preview) "Agenda de ejemplo" else
+            (if(date==model.today) "Hoy, "+dayName(date) else dayName(date).cap())+" "+date.dayOfMonth
+        val events = model.dayAppointments()
+        text(label,27f,heading,24f,ink,660,291f,shrink=true)
+        val count = if (events.size == 1) "1 cita" else "${events.size} citas"
+        if (model.granted && !model.error) right(count,425f,heading,17.5f,muted,102f)
+        touch(9f,divider+2f,422f,57f,"Abrir calendario, $label",Agenda.open(c,date))
+        circle(477f,heading,20f,0x12ffffff)
+        glyph("plus",477f,heading,24f)
+        touch(438f,divider+2f,69f,57f,"Crear cita",Agenda.create(c,date))
+        val top = divider + 60f
+        if (!model.granted || model.error || events.isEmpty() || model.preview) {
+            // A re-used view must also forget its old rows when access is revoked.
+            if (!model.preview) rv.setRemoteAdapter(R.id.day_list,
+                RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1).build())
+            // The picker and the in-app thumbnail are static, not widget hosts.
+            agenda(27f,top+20f,40f,if (inner) 4 else 3)
+        } else {
+            val available = h - top - 15f
+            bindDayList(c,rv,model,events,sx,sy,unit,top,available,available / (if (inner) 4 else 3),::markerColor)
+        }
     }
     private fun agenda(x: Float,y: Float,step: Float,limit: Int) {
         val events=model.upcoming(limit)
@@ -336,6 +415,7 @@ private class Panel(
             val label=when {
                 !model.granted -> "Permitir acceso al calendario"
                 model.error -> "Calendario no disponible"
+                date==model.today && item.kind == Kind.MONTH -> "Sin citas para hoy"
                 date==model.today -> "Sin más citas para hoy"
                 else -> "Sin citas para este día"
             }
@@ -347,7 +427,8 @@ private class Panel(
         for((i,entry) in events.withIndex()){
             val (eventDay, appointment) = entry
             val cy=y+i*step
-            val label=appointment.time(c,eventDay)
+            val label = if (item.kind == Kind.MONTH) appointment.allDayRange() ?: appointment.time(c, eventDay)
+                else appointment.time(c, eventDay)
             val dayPrefix = when (eventDay) {
                 date -> ""
                 date.plusDays(1) -> "Mañana · "
@@ -355,7 +436,7 @@ private class Panel(
             }
             val title=dayPrefix + if(!style.titles) "Ocupado" else appointment.title.ifBlank { "Sin título" }
             text(label,x,cy,if(limit==2)19.7f else 19f,0xffd5d4d0.toInt(),480,103f,shrink=true)
-            val color = appointment.color or 0xff000000.toInt()
+            val color = markerColor(appointment.color)
             round(x+112f,cy-10.5f,5f,21f,3f,color)
             text(title,x+129f,cy,if(limit==2)21f else 20.5f,ink,555,w-2*x-129)
             touch(x-9,cy-step/2,w-2*x+18,step,"$label, $title",Agenda.detail(c,appointment))
@@ -368,8 +449,11 @@ private class Panel(
         rv.setTextViewTextSize(R.id.hour,COMPLEX_UNIT_PX,65f*unit*style.scale.coerceAtMost(1.09f))
         rv.setTextViewTextSize(R.id.period,COMPLEX_UNIT_PX,21f*unit*style.scale)
         rv.setViewVisibility(R.id.period,if(DateFormat.is24HourFormat(c)) View.GONE else View.VISIBLE)
-        touch(12f,4f,283f,99f,"Abrir reloj",Links.clock(c))
-        dot(21f,107f,265f,58f,false)
+        touch(8f, 4f, 291f, 95f, "Abrir reloj", Links.clock(c))
+        val label = model.today.format(DateTimeFormatter.ofPattern("EEE, d MMM", spanish)).cap()
+        text(label, 23f, 133f, 21f, ink, 610, 142f, shrink = true)
+        touch(4f, 103f, 165f, 66f, "Abrir calendario, $label", Agenda.open(c, model.today))
+        dot(180f, 110f, 105f, 46f, 10f)
     }
     private fun number(value: Double?, digits: Int = 0): String =
         if (value==null || !value.isFinite()) "—" else String.format(spanish,"%."+digits+"f",value)
@@ -381,13 +465,14 @@ private class Panel(
             else -> "cloud"
         }
     }
+    private fun labelFor(key: String, generic: String): String =
+        if (model.preview) generic else Connections.read(c)[key].ifBlank { generic }
+
     private fun linkHouse() {
-        val compact=item.kind==Kind.WEATHER
         val mid=h/2
-        glyph(if(compact) "cloud" else "home",w/2,mid-62,if(compact) 38f else 46f)
+        glyph("home",w/2,mid-62,46f)
         center(item.kind.title,w/2,mid-10,27f,ink,660,w-32)
-        val hint = if (HomeClient.configured) "Vincula Home Assistant" else "Sin servidor configurado"
-        center(hint,w/2,mid+28,18f,muted,460,w-24)
+        center("Vincula Home Assistant",w/2,mid+28,18f,muted,460,w-24)
         center("Abrir Ámbar",w/2,mid+72,20f,accent,600)
         touch(0f,0f,w,h,"Vincular Home Assistant en Ámbar",Links.settings(c))
     }
@@ -398,78 +483,215 @@ private class Panel(
     private fun status(y: Float) {
         val data=model.home
         val old=data.stale || data.partial || System.currentTimeMillis()-data.updated > 45*60_000
-        val label=freshness(c,data)
-        val used=center(label,w/2+6f,y,if(item.kind==Kind.HOME) 14.5f else 16f,
+        if (model.preview) {
+            center("Datos de ejemplo", w/2, y, if (h > 600f) 17.5f else 14.5f, muted, 460, w-48)
+            return
+        }
+        val label=if (model.refreshing) "Actualizando…" else freshness(c,data)
+        val used=center(label,w/2+6f,y,if (h > 600f) 17.5f else 14.5f,
             if(old) accent else muted,460,w-48)
         circle(w/2-used/2-5f,y,3.55f,if(old) accent else 0xff97cba9.toInt())
         touch(4f,y-13f,w-8,28f,"$label. Ajustes del widget",Links.settings(c,item.id))
     }
+    /** Expanded dashboard. The compact tile remains available in shorter launcher cells. */
+    private fun dashboard() {
+        val data = model.home
+        val extra = data.details
+        val degrees = number(data.temperature, if (data.temperature?.rem(1.0) == 0.0) 0 else 1)
+        val sky = when (data.weather) {
+            "Parcialmente nublado", "Parcialmente nuboso" -> "Nubes y claros"
+            else -> data.weather ?: "Sin lectura"
+        }
+        val link = Links.home(c)
+        val humidity = extra.humidity?.let { "Humedad $it %" }
+        glyph(weatherGlyph(data.weather),49f,56f,49f)
+        text("$degrees°",86f,57f,46f,ink,645,119f,shrink=true)
+        text(sky,211f,if (humidity == null) 57f else 42f,21.5f,ink,605,155f,shrink=true)
+        if (humidity != null) text(humidity,211f,72f,18f,muted,480,156f)
+        glyph("refresh",397f,55f,26f,muted)
+        touch(360f,13f,70f,83f,"Actualizar datos de Casa",command("refresh"),true)
+        val forecast = data.forecast ?: "Previsión no disponible"
+        text(forecast,30f,111f,20f,muted,490,w-60,shrink=true)
+        touch(8f,10f,350f,88f,"Exterior, $degrees grados. $sky. ${humidity.orEmpty()}. Abrir Home Assistant",link)
+        touch(9f,99f,w-18,40f,forecast,link)
+        stroke(29f,140f,w-29,140f)
+
+        fun metric(x: Float, y: Float, caption: String, value: Double?, digits: Int, suffix: String, space: Float) {
+            text(caption,x,y,18.3f,muted,505,space,shrink=true)
+            val units = when (suffix) { "kWh" -> 43f; "€" -> 24f; else -> 23f }
+            val used = text(number(value,digits),x,y+37f,32f,ink,640,space-units,shrink=true)
+            if (value != null) text(suffix,x+used+5f,y+41f,17f,muted,550,units-3f,shrink=true)
+        }
+        val power = number(data.watts)
+        metric(30f,171f,"Ahora",data.watts,0,"W",117f)
+        metric(162f,171f,"Hoy",data.kwh,1,"kWh",119f)
+        metric(295f,171f,"Ayer",extra.yesterday,1,"kWh",119f)
+        val rest = extra.displayedRemainder(data.watts)
+        val share = extra.plugShare(data.watts)
+        val teal = 0xff92d3c3.toInt()
+        if (share != null) {
+            // The two channel readings can drift apart. Never plot an impossible negative remainder.
+            val left = (w-60) * share
+            val split = 30f+left
+            if (share > 0) round(30f,242f,(left-2f).coerceAtLeast(1f),8f,4f,accent)
+            if (share < 1) round(split+2f,242f,(w-32f-split).coerceAtLeast(1f),8f,4f,teal)
+        } else stroke(30f,246f,w-30,246f)
+        fun watts(value: Double?) = value?.let { number(it)+" W" } ?: "—"
+        val plugsLabel = "Enchufes  " + watts(extra.plugs)
+        val restLabel = "Resto  " + watts(rest)
+        circle(35f,273f,4.4f,accent)
+        text(plugsLabel,49f,273f,18f,ink,505,183f,shrink=true)
+        circle(263f,273f,4.4f,teal)
+        text(restLabel,277f,273f,18f,ink,505,142f,shrink=true)
+        touch(11f,141f,w-22,89f,"Electricidad, $power vatios. Hoy ${number(data.kwh,1)} kWh. Ayer ${number(extra.yesterday,1)} kWh",link)
+        touch(11f,231f,w-22,68f,"$plugsLabel. $restLabel",link)
+
+        round(19f,303f,w-38,96f,20f,0x0dffffff)
+        stroke(223f,322f,223f,380f)
+        val month = extra.month?.let { "Mes · ${number(it,1)} kWh" } ?: "Este mes"
+        metric(35f,330f,month,extra.invoice,2,"€",173f)
+        metric(244f,330f,"Previsión de cierre",extra.projected,2,"€",166f)
+        touch(11f,301f,w-22,102f,"$month. Importe estimado ${number(extra.invoice,2)} €. Previsión ${number(extra.projected,2)} €",link)
+
+        fun device(icon: String, name: String, reading: String, y: Float, alert: Boolean = false) {
+            glyph(icon,43f,y,25f)
+            text(name,70f,y,20.5f,ink,570,102f)
+            right(reading,w-30f,y,19f,if (alert) 0xffff9988.toInt() else ink,242f)
+            touch(11f,y-24f,w-22,48f,"$name, $reading",link)
+        }
+        val lastVisit = extra.lastVisit?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) }
+            ?.takeIf { it.toLocalDate() == model.today }?.format(DateTimeFormatter.ofPattern("HH:mm",spanish))
+        val visits = data.visits?.toString() ?: "—"
+        device("counter",labelFor("COUNTER_LABEL","Contador"),listOfNotNull(visits,lastVisit?.let { "cambio $it" }).joinToString(" · "),439f)
+        val mop = listOfNotNull(data.mop,extra.mopBattery?.let { "$it %" }).joinToString(" · ").ifEmpty { "—" }
+        device("mop",labelFor("VACUUM_LABEL","Robot"),mop,491f,data.mop=="Error" || data.mop=="Sin conexión")
+        val bell = extra.bellBattery?.let { "$it %" } ?: "Sin lectura"
+        device("bell",labelFor("BELL_LABEL","Batería"),bell,543f,(extra.bellBattery ?: 100) <= 20)
+        val issues = when (data.issues) {
+            null -> "Sin lectura"
+            0 -> "Sin incidencias"
+            else -> "${data.issues} sin conexión"
+        }
+        val affected = extra.issueGroups?.takeIf { (data.issues ?: 0) > 0 }
+        if (affected != null) {
+            glyph("home",43f,595f,25f)
+            text(labelFor("ISSUES_LABEL","Avisos")+" · ${data.issues}",70f,595f,20.5f,ink,570,102f,shrink=true)
+            right(affected,w-30f,595f,19f,0xffff9988.toInt(),242f)
+            touch(11f,571f,w-22,48f,labelFor("ISSUES_LABEL","Avisos")+", $issues. $affected",link)
+        } else device("home",labelFor("ISSUES_LABEL","Avisos"),issues,595f,(data.issues ?: 0)>0)
+        stroke(29f,623f,w-29,623f)
+        status(650f)
+    }
     private fun house() {
         if(!model.linked) return linkHouse()
-        val data=model.home
-        glyph("home",36f,42f,26f)
-        text("Mi casa",60f,42f,26f,ink,680,155f)
-        refresh(270f,42f)
-        touch(7f,9f,229f,60f,"Panel de casa",Links.home())
-        glyph(weatherGlyph(data.weather),45f,104f,41f)
-        val degrees=number(data.temperature)
-        val used=text(degrees,75f,105f,40f,ink,575,85f,shrink=true)
-        text("°C",78f+used,111f,23f,ink,470,40f)
-        right("Exterior",284f,103f,18f,muted,78f)
-        touch(12f,69f,281f,75f,"Exterior, $degrees grados",Links.home())
-        stroke(23f,146f,284f,146f)
-        glyph("bolt",31f,174f,16f)
-        text("Ahora",45f,174f,16.5f,muted,480,88f)
-        glyph("chart",180f,174f,16f)
-        text("Hoy",194f,174f,16.5f,muted,480,89f)
-        stroke(154f,166f,154f,222f)
+        if (h > 600f) return dashboard()
+        val data = model.home
+        val degrees = number(data.temperature)
+        val sky = when (data.weather) {
+            "Parcialmente nublado", "Parcialmente nuboso" -> "Nubes y claros"
+            else -> data.weather ?: "Sin lectura"
+        }
+        // Lead with the weather and forecast. One tap opens this dashboard in Companion.
+        glyph(weatherGlyph(data.weather), 43f, 50f, 46f)
+        text("$degrees°", 76f, 50f, 41f, ink, 620, 83f, shrink=true)
+        text(sky, 156f, 51f, 17.5f, ink, 570, 92f, shrink=true)
+        refresh(273f,50f)
+        val forecast = data.forecast ?: "Previsión no disponible"
+        center(forecast, w/2, 94f, 16.7f, muted, 505, w-39)
+        touch(8f,9f,237f,68f,"Exterior, $degrees grados. $sky. Abrir Home Assistant",Links.home(c))
+        touch(10f,78f,w-20,39f,forecast,Links.home(c))
+        stroke(22f,118f,w-22,118f)
         val power=number(data.watts)
         val energy=number(data.kwh,1)
-        val pw=text(power,23f,205f,28f,ink,630,99f,shrink=true)
-        text("W",27+pw,210f,17f,muted,490,28f)
-        val ew=text(energy,173f,205f,28f,ink,630,71f,shrink=true)
-        text("kWh",177+ew,210f,17f,muted,490,42f,shrink=true)
-        touch(12f,147f,281f,93f,"Electricidad, $power vatios ahora y $energy kilovatios hora hoy",Links.home())
-        stroke(23f,241f,284f,241f)
+        glyph("bolt",31f,147f,17f)
+        text("Ahora",46f,147f,16.5f,muted,480,88f)
+        glyph("chart",180f,147f,17f)
+        text("Hoy",195f,147f,16.5f,muted,480,89f)
+        stroke(154f,137f,154f,201f)
+        val pw=text(power,23f,183f,30f,ink,630,99f,shrink=true)
+        text("W",27+pw,188f,17f,muted,490,28f)
+        val ew=text(energy,173f,183f,30f,ink,630,71f,shrink=true)
+        text("kWh",177+ew,188f,17f,muted,490,42f,shrink=true)
+        touch(12f,120f,281f,99f,"Electricidad, $power vatios ahora y $energy kilovatios hora hoy",Links.home(c))
+        stroke(22f,220f,w-22,220f)
         if(style.details) {
-            val counterLabel = BuildConfig.COUNTER_LABEL.ifBlank { "Contador" }
-            val vacuumLabel = BuildConfig.VACUUM_LABEL.ifBlank { "Robot" }
             val visits = data.visits?.toString() ?: "—"
             val mop=data.mop ?: "—"
-            glyph("cat",36f,276f,25f)
-            text(counterLabel,58f,276f,19f,ink,560,99f)
-            right(visits,284f,276f,17.5f,ink,130f)
-            glyph("mop",36f,326f,25f)
-            text(vacuumLabel,58f,326f,19f,ink,560,88f)
-            right(mop,284f,326f,17.5f,ink,151f)
-            touch(11f,244f,285f,54f,"$counterLabel, $visits",Links.home())
-            touch(11f,298f,285f,50f,"$vacuumLabel, $mop",Links.home())
+            val issues = when (data.issues) {
+                null -> "Sin lectura"
+                0 -> "Sin incidencias"
+                else -> "${data.issues} sin conexión"
+            }
+            fun device(icon: String, name: String, reading: String, y: Float, color: Int = ink) {
+                glyph(icon,35f,y,23f)
+                text(name,57f,y,18.3f,ink,560,82f)
+                right(reading,w-23,y,16.7f,color,148f)
+                touch(11f,y-22f,w-22,44f,"$name, $reading",Links.home(c))
+            }
+            device("counter",labelFor("COUNTER_LABEL","Contador"),visits,252f)
+            device("mop",labelFor("VACUUM_LABEL","Robot"),mop,298f)
+            device("home",labelFor("ISSUES_LABEL","Avisos"),issues,344f,if ((data.issues ?: 0)>0) accent else muted)
         } else {
-            center(data.weather ?: "Tiempo exterior",153.5f,277f,21f,ink,565,266f)
-            center(data.forecast ?: "Ver el panel de casa",153.5f,316f,17f,muted,460,267f)
-            touch(8f,247f,291f,95f,"Abrir el panel de casa",Links.home())
+            glyph("home",w/2,262f,36f)
+            center("Abrir Home Assistant",w/2,306f,20f,ink,580,w-42f)
+            if ((data.issues ?: 0)>0) center(labelFor("ISSUES_LABEL","Avisos")+" · ${data.issues} sin conexión",w/2,343f,16f,accent,570,w-42f)
+            touch(11f,223f,w-22,147f,"Abrir el panel de Home Assistant",Links.home(c))
         }
-        if((data.issues ?: 0)>0) {
-            val issue = BuildConfig.ISSUES_LABEL.ifBlank { "Avisos" } + " · " + data.issues
-            center(issue,w/2,362f,16f,accent,570,w-42f)
-            touch(8f,349f,w-16f,26f,issue,Links.home())
-            status(390f)
-        } else status(376f)
+        status(386f)
     }
     private fun weather() {
-        if(!model.linked) return linkHouse()
-        val data=model.home
-        glyph(weatherGlyph(data.weather),76f,75f,70f)
-        val temp=number(data.temperature)+"°"
-        text(temp,133f,73f,55f,ink,610,142f,shrink=true)
-        text("Exterior",282f,53f,17f,muted,490,124f)
-        text(data.weather ?: "Sin lectura",282f,89f,23f,ink,600,190f,shrink=true)
-        refresh(w-40,39f)
-        stroke(26f,128f,471f,128f)
-        val next=if(style.details) data.forecast ?: "Previsión no disponible" else "Ver el panel de casa"
-        center(next,w/2,158f,20.5f,ink,520,w-58)
-        touch(6f,12f,w-78,108f,"Exterior, $temp. "+data.weather.orEmpty(),Links.home())
-        touch(6f,130f,w-12,54f,next,Links.home())
-        status(199f)
+        val today = model.today
+        val label = (if (model.preview) "Ejemplo · " else dayName(today).cap() + ", ") +
+            today.dayOfMonth + " " + monthName(today).take(3) + "."
+        val data = model.home
+        val temp = number(data.temperature) + "°"
+        val condition = data.weather ?: "Sin lectura"
+        val summary = "Exterior, $temp. $condition"
+        val updated = freshness(c, data)
+        val problem = !model.refreshing && (data.stale || data.partial ||
+            data.updated <= 0L || System.currentTimeMillis() - data.updated !in 0L..45 * 60_000L)
+        val stateColor = if (problem) 0xffff7e77.toInt() else 0xff97d8ad.toInt()
+        val state = if (model.refreshing) "Actualizando" else updated
+
+        if (h < 120f) {
+            // One row on One UI. Retain the date and Dot even without a Home Assistant session.
+            dot(374f, 28f, 105f, 48f, 10f)
+            text(label, 158f, 35f, 21f, ink, 640, 205f, shrink = true)
+            touch(150f, 0f, 210f, 53f, "Abrir calendario, $label", Agenda.open(c, today))
+            if (!model.linked) {
+                glyph("cloud", 76f, 51f, 55f)
+                text("Vincular Casa", 158f, 69f, 19f, accent, 560, 204f)
+                touch(2f, 54f, 358f, 48f, "Vincular Home Assistant en Ámbar", Links.settings(c))
+                return
+            }
+            glyph(weatherGlyph(data.weather), 44f, 51f, 41f)
+            text(temp, 73f, 51f, 38f, ink, 620, 73f, shrink = true)
+            text(condition, 158f, 69f, 19f, ink, 510, 146f, shrink = true)
+            touch(0f, 5f, 149f, 94f, "$summary. $state", Links.home(c))
+            circle(334f, 71f, 5f, stateColor)
+            touch(303f, 54f, 57f, 50f, "Actualizar datos de Casa. $state", command("refresh"), true)
+            return
+        }
+
+        // Two-row footprint, with a shallower card aligned to the top of the desktop.
+        text(label, 25f, 39f, 24.5f, ink, 675, 226f, shrink = true)
+        touch(4f, 2f, 247f, 70f, "Abrir calendario, $label", Agenda.open(c, today))
+        dot(374f, 16f, 105f, 46f, 10f)
+        if (!model.linked) {
+            glyph("cloud", 55f, 109f, 50f)
+            text("Vincular Home Assistant", 104f, 109f, 24f, ink, 580, 360f, shrink = true)
+            touch(6f, 74f, w-12, 86f, "Vincular Home Assistant en Ámbar", Links.settings(c))
+            return
+        }
+
+        circle(318f, 39f, 5.2f, stateColor)
+        touch(254f, 2f, 109f, 70f, "Actualizar datos de Casa. $state", command("refresh"), true)
+        glyph(weatherGlyph(data.weather), 54f, 110f, 56f)
+        text(temp, 94f, 108f, 51f, ink, 615, 104f, shrink = true)
+        text(condition, 208f, if (style.details) 93f else 108f, 23f, ink, 610, 266f, shrink = true)
+        val forecast = data.forecast ?: "Previsión no disponible"
+        if (style.details) text(forecast, 208f, 128f, 18f, 0xffe6e3df.toInt(), 490, 266f, shrink = true)
+        touch(4f, 74f, 198f, 88f, summary, Links.home(c))
+        touch(204f, 74f, 288f, 88f, if (style.details) forecast else "Ver Casa de un vistazo", Links.home(c))
     }
 }

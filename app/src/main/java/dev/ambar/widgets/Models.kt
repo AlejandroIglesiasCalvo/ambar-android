@@ -1,8 +1,8 @@
 package dev.ambar.widgets
 
 enum class Kind(val title: String, val size: String) {
-    TODAY("Hoy", "4 × 2"), MONTH("Calendario", "5 × 6"),
-    CLOCK("Reloj y Dot", "3 × 2"), HOME("Mi casa", "3 × 4"), WEATHER("Tiempo", "4 × 2")
+    TODAY("Hoy", "4 × 2"), MONTH("Calendario", "4 × 6 o 5 × 6"),
+    CLOCK("Reloj y Dot", "3 × 2"), HOME("Casa", "4 × 6 o 3 × 4"), WEATHER("Tiempo", "4 × 2 o 4 × 1")
 }
 data class Style(
     val opacity: Int = 95,  // 55 … 100, porcentaje opaco
@@ -11,15 +11,32 @@ data class Style(
     val titles: Boolean = true,
     val details: Boolean = true
 )
-data class Instance(val id: Int, val kind: Kind, val style: Style = Style())
+internal fun Kind.defaultStyle(width: Int = 0, height: Int = 0): Style = when (this) {
+    Kind.WEATHER, Kind.CLOCK -> Style(opacity = 72)
+    Kind.HOME -> Style(opacity = 76)
+    // The inner 4-column calendar is wider in launcher units than the cover version.
+    Kind.MONTH -> if (isInnerMonth(width, height)) Style(opacity = 80) else Style()
+    Kind.TODAY -> Style()
+}
+internal fun isInnerMonth(width: Int, height: Int): Boolean =
+    height > 0 && (width >= 420 || width > height * .70f)
+
+data class Instance(
+    val id: Int, val kind: Kind, val style: Style = kind.defaultStyle(),
+    val innerMonth: Boolean? = null
+)
 data class UiState(
     val instances: List<Instance> = emptyList(),
     val editing: Instance? = null,
     val calendar: Boolean = false,
     val linked: Boolean = false,
     val busy: Boolean = false,
+    val linking: Boolean = false,
     val homeStatus: String = "",
     val message: String? = null,
+    val connections: Connections = Connections(),
+    val editingConnections: Boolean = false,
+    val connectionError: String? = null,
     val pinSupported: Boolean = true
 )
 sealed interface UiAction {
@@ -27,8 +44,12 @@ sealed interface UiAction {
     data class Edit(val instance: Instance) : UiAction
     data class Save(val instance: Instance) : UiAction
     data object Cancel : UiAction
+    data object EditConnections : UiAction
+    data object CancelConnections : UiAction
+    data class SaveConnections(val value: Connections) : UiAction
     data object Calendar : UiAction
     data object Login : UiAction
+    data object StopLogin : UiAction
     data object Logout : UiAction
     data object Refresh : UiAction
     data object Dot : UiAction

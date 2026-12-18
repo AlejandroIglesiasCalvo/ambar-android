@@ -1,68 +1,20 @@
-import java.net.URI
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-
-// Configuration is compiled into the APK. OAuth secrets belong only in Android Keystore.
-val localSettings = Properties().apply {
-    val source = rootProject.file("ambar.local.properties")
-    if (source.isFile) source.reader(Charsets.UTF_8).use { load(it) }
-}
-
-fun readSetting(key: String): String {
-    val fullName = "AMBAR_" + key
-    val value = providers.environmentVariable(fullName).orNull?.trim()
-        ?: localSettings.getProperty(fullName, "").trim()
-    if (value.isEmpty()) return ""
-    val valid = when {
-        key == "HA_URL" || key == "DOT_URL" -> {
-            val uri = runCatching { URI(value) }.getOrNull()
-            uri != null && uri.scheme == "https" && !uri.host.isNullOrEmpty() &&
-                uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
-                (uri.port == -1 || uri.port in 1..65535) &&
-                if (key == "HA_URL") uri.rawPath in listOf("", "/")
-                else uri.rawPath in listOf("/dots", "/dots/")
-        }
-        key == "DASHBOARD_PATH" -> Regex("""/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/?""").matches(value)
-        key.endsWith("_ENTITY") -> Regex("""[a-z][a-z0-9_]*\.[a-z0-9_]+""").matches(value)
-        key == "ENERGY_ATTRIBUTE" -> Regex("[a-zA-Z0-9_]+").matches(value)
-        key.endsWith("_LABEL") -> value.length <= 24 && value.all {
-            it.isLetterOrDigit() || it in " _-"
-        }
-        else -> false
-    }
-    require(valid) { "Valor no válido en " + fullName + ". Consulta el README." }
-    return value.trimEnd('/')
-}
-
-val publicFields = listOf(
-    "HA_URL", "DASHBOARD_PATH", "DOT_URL", "TEMPERATURE_ENTITY", "POWER_ENTITY",
-    "ENERGY_ENTITY", "ENERGY_ATTRIBUTE", "COUNTER_ENTITY", "COUNTER_LABEL",
-    "VACUUM_ENTITY", "VACUUM_LABEL", "WEATHER_ENTITY", "ISSUES_ENTITY", "ISSUES_LABEL"
-).associateWith(::readSetting)
-
 android {
     namespace = "dev.ambar.widgets"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
     defaultConfig {
-        publicFields.forEach { (key, value) ->
-            buildConfigField("String", key, "\"" + value + "\"")
-        }
         applicationId = "dev.ambar.widgets"
         minSdk = 31
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 13
+        versionName = "1.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures {
-        compose = true
-        buildConfig = true
-    }
+    buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -78,6 +30,7 @@ android {
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.06.01"))
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.browser:browser:1.9.0")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.glance:glance-appwidget:1.2.0")

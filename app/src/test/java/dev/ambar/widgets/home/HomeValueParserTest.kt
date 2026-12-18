@@ -9,12 +9,35 @@ import org.junit.Test
 class HomeValueParserTest {
     @Test
     fun parsesFiniteMeasurementsAndRejectsUnavailableValues() {
-        assertEquals(231.5, HomeValueParser.number(" 231.5 ")!!, 0.0)
+        assertEquals(240.0, HomeValueParser.number(" 240 ")!!, 0.0)
         assertEquals(0.0, HomeValueParser.number("0")!!, 0.0)
         assertNull(HomeValueParser.number("unavailable"))
         assertNull(HomeValueParser.number("NaN"))
         assertNull(HomeValueParser.count("-1"))
         assertEquals(12, HomeValueParser.count("12"))
+    }
+
+    @Test
+    fun usesOnlyConfiguredEnergyAttributesAndAllowsStateForMonthlyValue() {
+        val attributes = JSONObject().put("daily_demo", "9").put("month_demo", 120)
+
+        assertEquals(9.0, HomeValueParser.configuredNumber("7", attributes, "daily_demo", true)!!, 0.0)
+        assertEquals(7.0, HomeValueParser.configuredNumber("7", attributes, "", true)!!, 0.0)
+        assertEquals(120.0, HomeValueParser.configuredNumber("7", attributes, "month_demo", false)!!, 0.0)
+        assertEquals(7.0, HomeValueParser.configuredNumber("7", attributes, "state", false)!!, 0.0)
+        assertNull(HomeValueParser.configuredNumber("7", attributes, "", false))
+        assertNull(HomeValueParser.attributeNumber(attributes, "not_configured"))
+    }
+
+    @Test
+    fun usesDedicatedTemperatureBeforeStandardWeatherAttributes() {
+        val attributes = JSONObject().put("temperature", 18).put("humidity", 45)
+
+        assertEquals(20.0, HomeValueParser.weatherTemperature("20", attributes)!!, 0.0)
+        assertEquals(18.0, HomeValueParser.weatherTemperature("unavailable", attributes)!!, 0.0)
+        assertNull(HomeValueParser.weatherTemperature(null, JSONObject()))
+        assertEquals(45, HomeValueParser.weatherHumidity(attributes))
+        assertNull(HomeValueParser.weatherHumidity(JSONObject().put("humidity", 120)))
     }
 
     @Test
@@ -31,30 +54,32 @@ class HomeValueParserTest {
     @Test
     fun extractsOnlyTheRequestedWeatherEntityForecast() {
         val response = JSONObject(
-            """{"result":{"response":{"weather.example":{"forecast":[{"condition":"rainy","temperature":17.5}]}}}}"""
+            """{"result":{"response":{"weather.demo":{"forecast":[{"condition":"rainy","temperature":20}]}}}}"""
         )
 
-        assertEquals("Lluvia · 17,5°", HomeValueParser.forecast(response, "weather.example"))
-        assertNull(HomeValueParser.forecast(response, "weather.unrelated"))
+        assertEquals("Lluvia · 20°", HomeValueParser.forecast(response, "weather.demo"))
+        assertNull(HomeValueParser.forecast(response, "weather.other_demo"))
     }
 
     @Test
     fun cachedSnapshotRoundTripsNullsAndFreshness() {
         val expected = HomeSnapshot(
-            temperature = 14.25,
-            watts = 231.0,
+            temperature = 15.0,
+            watts = 500.0,
             kwh = null,
             visits = 3,
             mop = "En la base",
             weather = "Nublado",
             forecast = null,
             issues = 1,
-            updated = 1_798_000_000_000L,
+            updated = 1_800_000_000_000L,
             stale = false
         )
 
         assertEquals(expected, expected.toJson().toHomeSnapshot())
         assertTrue(HomeSnapshot().stale)
+        val unsafeGroups = HomeSnapshot(details = HouseReadings(issueGroups = "sensor.demo"))
+        assertNull(unsafeGroups.toJson().toHomeSnapshot().details.issueGroups)
     }
 
     @Test

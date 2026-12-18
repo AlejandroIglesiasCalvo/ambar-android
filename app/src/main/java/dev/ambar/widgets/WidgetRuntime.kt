@@ -1,6 +1,8 @@
 package dev.ambar.widgets
 
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.os.Bundle
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -18,6 +20,10 @@ import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.provideContent
 import androidx.glance.layout.fillMaxSize
+import androidx.work.BackoffPolicy
+import androidx.work.NetworkType
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.workDataOf
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -36,6 +42,9 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
@@ -92,17 +101,42 @@ abstract class AmbarReceiver(val kind: Kind) : GlanceAppWidgetReceiver() {
     }
 }
 class TodayReceiver : AmbarReceiver(Kind.TODAY)
-class MonthReceiver : AmbarReceiver(Kind.MONTH)
+/**
+ * One UI requires setRemoteAdapter to run on the root AppWidgetHostView. Glance's
+ * AndroidRemoteViews wrapper inserts another parent and the launcher drops the rows.
+ * Keep the same component and IDs, but publish the entire monthly panel directly.
+ */
+class MonthReceiver : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        Tasks.sync(context)
+        runShort { Tasks.redraw(context.applicationContext) { it.id in ids } }
+    }
+    override fun onAppWidgetOptionsChanged(
+        context: Context, manager: AppWidgetManager, id: Int, options: Bundle
+    ) {
+        runShort { Tasks.redraw(context.applicationContext) { it.id == id } }
+    }
+    override fun onDeleted(context: Context, ids: IntArray) {
+        ids.forEach { Store.delete(context, it) }
+        Tasks.sync(context, ids.toSet())
+    }
+    override fun onDisabled(context: Context) = Tasks.sync(context)
+}
 class ClockReceiver : AmbarReceiver(Kind.CLOCK)
 class HomeReceiver : AmbarReceiver(Kind.HOME)
 class WeatherReceiver : AmbarReceiver(Kind.WEATHER)
 
 object Tasks {
+    private val monthLock = Mutex()
     private const val HOUSE_JOB = "house.periodic"
     private const val HOUSE_ONCE = "house.once"
+    private const val HOUSE_TAP = "house.tap"
+    private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+    @Volatile var manualRefresh = false
+        internal set
     private const val EVENTS = "events.changes"
     private const val EVENT_JOB = "events.clock"
-    fun sync(c: Context, exclude: Set<Int> = emptySet()) {
+    fun sync(c: Context, exclude: Set<Int> = emptySet(), migrate: Boolean = false) {
         val widgets = Store.widgets(c).filterNot { it.id in exclude }
         val work = WorkManager.getInstance(c)
         if (widgets.any { it.kind.isCalendar } && Agenda.allowed(c)) {
@@ -115,12 +149,16 @@ object Tasks {
             work.cancelUniqueWork(EVENTS)
         }
         if (widgets.any { it.kind.isHome } && HomeClient.linked(c)) {
-            work.enqueueUniquePeriodicWork(HOUSE_JOB, ExistingPeriodicWorkPolicy.KEEP,
+            val policy = if (migrate) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP
+            work.enqueueUniquePeriodicWork(HOUSE_JOB, policy,
                 PeriodicWorkRequestBuilder<HomeWorker>(30, TimeUnit.MINUTES)
-                    .setInitialDelay(30, TimeUnit.MINUTES).build())
+                    .setConstraints(network)
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+                    .build())
         } else {
             work.cancelUniqueWork(HOUSE_JOB)
             work.cancelUniqueWork(HOUSE_ONCE)
+            work.cancelUniqueWork(HOUSE_TAP)
         }
     }
 
@@ -135,18 +173,43 @@ object Tasks {
             if (next) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<ChangeWorker>().setConstraints(constraint).build())
     }
-    fun requestHome(c: Context) {
-        WorkManager.getInstance(c).enqueueUniqueWork(HOUSE_ONCE, ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<HomeWorker>().build())
+    fun requestHome(c: Context, fromTap: Boolean = false) {
+        val request = OneTimeWorkRequestBuilder<HomeWorker>()
+            .setInputData(workDataOf(HomeWorker.FROM_TAP to fromTap))
+            .setConstraints(network)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES)
+        if (fromTap) request.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+        // An explicit new tap can supersede an earlier failed tap waiting for backoff.
+        // Keeping an already-running request prevents rapid taps from restarting its HTTP calls.
+        val policy = if (fromTap && !manualRefresh) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        WorkManager.getInstance(c).enqueueUniqueWork(
+            if (fromTap) HOUSE_TAP else HOUSE_ONCE, policy, request.build())
     }
     suspend fun redraw(c: Context, filter: (Instance) -> Boolean = { true }) {
         val manager = GlanceAppWidgetManager(c)
         val items = Store.widgets(c).filter(filter)
         if (items.isEmpty()) return
+        val (months, others) = items.partition { it.kind == Kind.MONTH }
+        if (months.isNotEmpty()) withContext(Dispatchers.IO) {
+            monthLock.withLock {
+                // Use each widget's own host dimensions even when its display is folded.
+                val host = AppWidgetManager.getInstance(c)
+                val current = Store.widgets(c).associateBy { it.id }
+                for (id in months.map { it.id }) {
+                    val item = current[id]?.takeIf { it.kind == Kind.MONTH } ?: continue
+                    val options = host.getAppWidgetOptions(id)
+                    val w = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+                    val h = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+                    val view = WidgetDrawing.render(c, CardData.load(c, item), w.toFloat(), h.toFloat())
+                    host.updateAppWidget(id, view)
+                }
+            }
+        }
+        if (others.isEmpty()) return
         revisions.update { source -> source.toMutableMap().also { out ->
-            items.forEach { out[it.id] = (out[it.id] ?: 0) + 1L }
+            others.forEach { out[it.id] = (out[it.id] ?: 0) + 1L }
         } }
-        items.forEach { item ->
+        others.forEach { item ->
             val id = runCatching { manager.getGlanceIdBy(item.id) }.getOrNull() ?: return@forEach
             AmbarWidget(item.kind).update(c, id)
         }
@@ -154,21 +217,41 @@ object Tasks {
 }
 
 class HomeWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, args) {
+    companion object { const val FROM_TAP = "user_requested" }
     override suspend fun doWork(): Result {
         val c = applicationContext
         if (Store.widgets(c).none { it.kind.isHome } || !HomeClient.linked(c)) {
             Tasks.sync(c)
             return Result.success()
         }
-        HomeClient.refresh(c)
-        Tasks.redraw(c) { it.kind.isHome }
-        return Result.success()
+        val manual = inputData.getBoolean(FROM_TAP, false)
+        val success = try {
+            if (manual) {
+                Tasks.manualRefresh = true
+                Tasks.redraw(c) { it.kind.isHome }
+            }
+            HomeClient.refresh(c, minimumAgeMs = if (manual) 3_000L else 10 * 60_000L)
+        } finally {
+            if (manual) Tasks.manualRefresh = false
+            Tasks.redraw(c) { it.kind.isHome }
+        }
+        // A failed HTTP exchange is not a successful sync. Keep the last reading and
+        // let Android retry with backoff, capped at two retries per scheduled cycle.
+        return when {
+            success -> Result.success()
+            runAttemptCount < 2 -> Result.retry()
+            else -> Result.failure()
+        }
     }
 }
 class CalendarWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, args) {
     override suspend fun doWork(): Result {
-        Tasks.redraw(applicationContext) { it.kind.isCalendar }
-        Tasks.sync(applicationContext)
+        val c = applicationContext
+        // When Android defers network jobs offline, also age the cached timestamp on this local
+        // tick. This never starts a network request or schedules a separate alarm.
+        val stale = Store.widgets(c).any { it.kind.isHome } && HomeClient.linked(c) && HomeClient.snapshot(c).stale
+        Tasks.redraw(c) { it.kind.isCalendar || (stale && it.kind.isHome) }
+        Tasks.sync(c)
         return Result.success()
     }
 }
@@ -191,7 +274,10 @@ class Changes : BroadcastReceiver() {
         val c = context.applicationContext
         if (Store.widgets(c).isEmpty()) return
         runShort {
-            Tasks.sync(c)
+            val replaced = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+            Tasks.sync(c, migrate = replaced)
+            if (replaced && Store.widgets(c).any { it.kind.isHome } &&
+                HomeClient.linked(c) && HomeClient.snapshot(c).stale) Tasks.requestHome(c)
             Tasks.redraw(c) {
                 intent.action != Intent.ACTION_PROVIDER_CHANGED || it.kind.isCalendar
             }
@@ -204,7 +290,7 @@ class WidgetAction : BroadcastReceiver() {
         val id = intent.getIntExtra("widget", -1)
         val current = Store.widgets(c).firstOrNull { it.id == id } ?: return
         if (current.kind.isHome && intent.action == "refresh") {
-            Tasks.requestHome(c)
+            Tasks.requestHome(c, fromTap = true)
         } else if (current.kind.isCalendar && intent.action == "select") {
             val day = intent.getLongExtra("day", Long.MAX_VALUE)
             if (day !in -365243..3652424) return

@@ -1,9 +1,10 @@
 package dev.ambar.widgets.home
 
 import android.content.Context
-import dev.ambar.widgets.BuildConfig
-import dev.ambar.widgets.Loopback
 import android.net.Uri
+import dev.ambar.widgets.Connections
+import dev.ambar.widgets.Kind
+import dev.ambar.widgets.Store
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -15,64 +16,66 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** Read-only Home Assistant integration for the approved home widget data. */
+/** Read-only Home Assistant integration for values configured on this installation. */
 object HomeClient {
-    private val HA_BASE = BuildConfig.HA_URL
+    private const val LOOPBACK_HOST = "127.0.0.1"
+    private const val CLIENT_PATH = "/ambar"
     private const val CALLBACK_PATH = "/ambar/callback"
     private const val PENDING_TTL_MS = 10 * 60 * 1000L
     private const val TOKEN_REFRESH_MARGIN_MS = 30_000L
     private const val SNAPSHOT_FRESH_MS = 45 * 60 * 1000L
     private const val MAX_HTTP_BODY_BYTES = 512 * 1024
     private const val SNAPSHOT_KEY = "snapshot"
+    private const val SNAPSHOT_ORIGIN_KEY = "snapshot_origin"
+    private const val SNAPSHOT_CONFIG_KEY = "snapshot_configuration"
     private const val CREDENTIALS_KEY = "credentials"
     private const val PENDING_KEY = "pending_oauth"
-
-    private val TEMP_ENTITY = BuildConfig.TEMPERATURE_ENTITY
-    private val WATTS_ENTITY = BuildConfig.POWER_ENTITY
-    private val KWH_ENTITY = BuildConfig.ENERGY_ENTITY
-    private val VISITS_ENTITY = BuildConfig.COUNTER_ENTITY
-    private val MOP_ENTITY = BuildConfig.VACUUM_ENTITY
-    private val WEATHER_ENTITY = BuildConfig.WEATHER_ENTITY
-    private val ISSUES_ENTITY = BuildConfig.ISSUES_ENTITY
-
-    val configured: Boolean
-        get() = HA_BASE.isNotBlank() && ALLOWED_STATE_ENTITIES.isNotEmpty()
 
     private val operationMutex = Mutex()
     private val secureRandom = SecureRandom()
 
     /** Creates and stores a one-use PKCE challenge for the supplied loopback listener port. */
-    internal fun loginUri(context: Context, port: Int, origin: Uri): Uri {
+    fun loginUri(context: Context, port: Int): Uri {
         require(port in 1..65_535) { "El puerto local no es válido" }
         val appContext = context.applicationContext
-        val root = HomeVault.load(appContext) ?: throw IllegalStateException("No se pudo leer el estado protegido")
+        val configuration = configuration(appContext)
+            ?: throw IllegalStateException("Home Assistant no está configurado")
+        val root = HomeVault.load(appContext)
+            ?: throw IllegalStateException("No se pudo leer el estado protegido")
+        check(bindStoredState(appContext, root, configuration)) {
+            "No se pudo limpiar el estado anterior de Home Assistant"
+        }
+
         val verifier = randomUrlToken(32)
         val state = randomUrlToken(32)
-        val clientId = Loopback.client(port).toString()
-        val redirectUri = Loopback.callback(port).toString()
+        val clientId = "http://$LOOPBACK_HOST:$port$CLIENT_PATH"
+        val redirectUri = "$clientId/callback"
         val now = System.currentTimeMillis()
         root.put(
             PENDING_KEY,
             JSONObject()
-                .put("origin", origin.toString())
                 .put("port", port)
                 .put("state", state)
                 .put("verifier", verifier)
                 .put("client_id", clientId)
                 .put("redirect_uri", redirectUri)
+                .put("origin", configuration.baseUrl)
+                .put("configuration", configuration.fingerprint)
                 .put("expires_at", now + PENDING_TTL_MS)
         )
         check(HomeVault.save(appContext, root)) { "No se pudo guardar el inicio de sesión protegido" }
 
-        return origin.buildUpon().path("/auth/authorize")
+        return Uri.parse("${configuration.baseUrl}/auth/authorize").buildUpon()
             .appendQueryParameter("response_type", "code")
             .appendQueryParameter("client_id", clientId)
             .appendQueryParameter("redirect_uri", redirectUri)
@@ -84,53 +87,82 @@ object HomeClient {
 
     /** Accepts only the callback for the pending loopback listener, port, path, and state. */
     suspend fun authorize(context: Context, uri: Uri): Boolean = operationMutex.withLock {
-        withContext(Dispatchers.IO) { authorizeInternal(context.applicationContext, uri) }
+        val appContext = context.applicationContext
+        val configuration = configuration(appContext) ?: return@withLock false
+        withContext(Dispatchers.IO) { authorizeInternal(appContext, uri, configuration) }
     }
 
     fun linked(context: Context): Boolean {
         val root = HomeVault.load(context.applicationContext) ?: return false
-        return configured && credentials(root) != null
+        val credentials = root.optJSONObject(CREDENTIALS_KEY) ?: return false
+        // Keep orphaned credentials visible as linked so the user can explicitly clear them.
+        return credentials.nonEmptyString("refresh_token") != null &&
+            credentials.nonEmptyString("client_id") != null
     }
 
     suspend fun logout(context: Context) = operationMutex.withLock {
         withContext(Dispatchers.IO) {
             val appContext = context.applicationContext
+            val configuration = configuration(appContext)
             val root = HomeVault.load(appContext)
-            val refreshToken = root?.let(::credentials)?.refreshToken
-            if (refreshToken != null) {
+            val credentials = root?.optJSONObject(CREDENTIALS_KEY)?.let(::parseCredentials)
+            if (configuration != null && credentials != null &&
+                credentials.origin == configuration.baseUrl &&
+                configurationStillCurrent(appContext, configuration)
+            ) {
+                // Home Assistant revokes refresh tokens through the token endpoint.
                 httpRequest(
-                    path = "/auth/revoke",
+                    appContext,
+                    configuration,
+                    path = "/auth/token",
                     method = "POST",
-                    form = linkedMapOf("token" to refreshToken)
+                    form = linkedMapOf("action" to "revoke", "token" to credentials.refreshToken)
                 )
             }
             HomeVault.clear(appContext, removeKey = true)
         }
     }
 
-    /** Refreshes only the allowlisted states and the response-only weather forecast. */
-    suspend fun refresh(context: Context): Boolean = operationMutex.withLock {
-        withContext(Dispatchers.IO) { refreshInternal(context.applicationContext) }
+    /** Refreshes only configured Home Assistant entities and optional weather forecast data. */
+    suspend fun refresh(context: Context, minimumAgeMs: Long = 0): Boolean = operationMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val configuration = configuration(app) ?: return@withContext false
+            val root = HomeVault.load(app) ?: return@withContext false
+            if (!bindStoredState(app, root, configuration)) return@withContext false
+
+            val expanded = Store.widgets(app).any { it.kind == Kind.HOME && it.style.details }
+            val requestedEntities = configuration.stateEntities(expanded)
+            if (requestedEntities.isEmpty()) return@withContext false
+
+            val previous = snapshotFor(root, configuration)
+            if (minimumAgeMs > 0 && !previous.stale && !previous.partial &&
+                System.currentTimeMillis() - previous.updated in 0L until minimumAgeMs
+            ) return@withContext true
+
+            refreshInternal(app, root, configuration, requestedEntities, expanded, previous)
+        }
     }
 
     fun snapshot(context: Context): HomeSnapshot {
-        val root = HomeVault.load(context.applicationContext) ?: return HomeSnapshot()
-        val snapshot = root.optJSONObject(SNAPSHOT_KEY)?.toHomeSnapshot() ?: HomeSnapshot()
-        val age = System.currentTimeMillis() - snapshot.updated
-        return if (snapshot.updated <= 0L || age < 0L || age > SNAPSHOT_FRESH_MS) {
-            snapshot.copy(stale = true)
-        } else {
-            snapshot
-        }
+        val appContext = context.applicationContext
+        val configuration = configuration(appContext) ?: return HomeSnapshot()
+        val root = HomeVault.load(appContext) ?: return HomeSnapshot()
+        if (!bindStoredState(appContext, root, configuration)) return HomeSnapshot()
+        return snapshotFor(root, configuration)
     }
 
     internal fun pkceChallenge(verifier: String): String = Base64.getUrlEncoder().withoutPadding()
         .encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(StandardCharsets.US_ASCII)))
 
-    private suspend fun authorizeInternal(context: Context, uri: Uri): Boolean {
+    private suspend fun authorizeInternal(context: Context, uri: Uri, configuration: Configuration): Boolean {
         val root = HomeVault.load(context) ?: return false
+        if (!bindStoredState(context, root, configuration)) return false
         val pending = root.optJSONObject(PENDING_KEY) ?: return false
-        if (!isExpectedCallback(uri, pending)) return false
+        if (pending.nonEmptyString("origin") != configuration.baseUrl ||
+            pending.nonEmptyString("configuration") != configuration.fingerprint ||
+            !isExpectedCallback(uri, pending)
+        ) return false
 
         val expectedState = pending.nonEmptyString("state") ?: return false
         val callbackState = uri.getQueryParameters("state").singleOrNull() ?: return false
@@ -143,7 +175,6 @@ object HomeClient {
             return false
         }
 
-        if (!configured || pending.nonEmptyString("origin") != HA_BASE) return false
         val code = uri.getQueryParameters("code").singleOrNull()
             ?.takeIf { it.isNotBlank() && it.length <= 4_096 }
             ?: return false
@@ -153,6 +184,8 @@ object HomeClient {
         if (!HomeVault.save(context, root)) return false
 
         val response = httpRequest(
+            context,
+            configuration,
             path = "/auth/token",
             method = "POST",
             form = linkedMapOf(
@@ -162,30 +195,29 @@ object HomeClient {
                 "code_verifier" to verifier
             )
         ) ?: return false
-        if (response.status !in 200..299) return false
+        if (response.status !in 200..299 || !configurationStillCurrent(context, configuration)) return false
 
         val tokenJson = parseJson(response.body) ?: return false
         val accessToken = tokenJson.nonEmptyString("access_token") ?: return false
         val refreshToken = tokenJson.nonEmptyString("refresh_token") ?: return false
         val expiresIn = tokenJson.longValue("expires_in")?.coerceIn(1L, TimeUnit.DAYS.toSeconds(365)) ?: return false
-        val expiresAt = now + TimeUnit.SECONDS.toMillis(expiresIn)
-        root.remove(SNAPSHOT_KEY)
-        root.put(
-            CREDENTIALS_KEY,
-            JSONObject()
-                .put("origin", HA_BASE)
-                .put("access_token", accessToken)
-                .put("refresh_token", refreshToken)
-                .put("client_id", clientId)
-                .put("expires_at", expiresAt)
+        val credentials = Credentials(
+            accessToken = accessToken,
+            refreshToken = refreshToken,
+            clientId = clientId,
+            origin = configuration.baseUrl,
+            expiresAt = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(expiresIn)
         )
+        root.put(CREDENTIALS_KEY, credentials.toJson())
         return HomeVault.save(context, root)
     }
 
     private fun isExpectedCallback(uri: Uri, pending: JSONObject): Boolean {
         val port = pending.optInt("port", -1)
-        return uri.scheme == "http" &&
-            uri.host == Loopback.HOST &&
+        val expectedRedirect = "http://$LOOPBACK_HOST:$port$CALLBACK_PATH"
+        return pending.nonEmptyString("redirect_uri") == expectedRedirect &&
+            uri.scheme == "http" &&
+            uri.host == LOOPBACK_HOST &&
             uri.port == port &&
             uri.encodedPath == CALLBACK_PATH &&
             uri.encodedUserInfo == null &&
@@ -195,67 +227,127 @@ object HomeClient {
                 (uri.getQueryParameters("error").size == 1 && uri.getQueryParameters("code").isEmpty()))
     }
 
-    private suspend fun refreshInternal(context: Context): Boolean {
-        val root = HomeVault.load(context) ?: return false
-        val previous = root.optJSONObject(SNAPSHOT_KEY)?.toHomeSnapshot() ?: HomeSnapshot()
-        val initialCredentials = credentials(root) ?: return markStale(context, root, previous)
-        var currentCredentials = ensureFreshAccessToken(context, root, initialCredentials)
-            ?: return markStale(context, root, previous)
+    private suspend fun refreshInternal(
+        context: Context,
+        root: JSONObject,
+        configuration: Configuration,
+        requestedEntities: List<String>,
+        expanded: Boolean,
+        previous: HomeSnapshot
+    ): Boolean {
+        val initialCredentials = readCredentials(root)?.takeIf { it.origin == configuration.baseUrl }
+            ?: return markStale(context, root, configuration, previous)
+        var currentCredentials = ensureFreshAccessToken(context, root, configuration, initialCredentials)
+            ?: return markStale(context, root, configuration, previous)
 
-        var results = fetchAllowedStates(currentCredentials.accessToken)
+        var results = fetchAllowedStates(context, configuration, currentCredentials.accessToken, requestedEntities)
         if (results.values.any { it.status == 401 }) {
-            currentCredentials = requestRefreshedTokens(context, root, currentCredentials)
-                ?: return markStale(context, root, previous)
+            currentCredentials = requestRefreshedTokens(context, root, configuration, currentCredentials)
+                ?: return markStale(context, root, configuration, previous)
             results = results.mapValues { (entityId, result) ->
-                if (result.status == 401) fetchState(entityId, currentCredentials.accessToken) else result
+                if (result.status == 401) fetchState(context, configuration, entityId, currentCredentials.accessToken) else result
             }
         }
 
-        val allStatesFetched = ALLOWED_STATE_ENTITIES.all { results[it]?.state != null }
-        val anyStateFetched = results.values.any { it.state != null }
-        val weatherState = results[WEATHER_ENTITY]?.state?.state
-        val forecastResponse = if (HomeValueParser.weatherCondition(weatherState) != null) {
-            fetchForecast(currentCredentials.accessToken)
+        val allStatesFetched = requestedEntities.all { results[it]?.state != null }
+        val anyStateFetched = requestedEntities.any { results[it]?.state != null }
+        val weatherEntity = configuration.weatherEntity
+        val weatherResult = weatherEntity?.let { results[it] }
+        val weatherState = weatherResult?.state?.state
+        val weatherAttributes = weatherResult?.takeIf { it.status == 200 }?.state?.attributes
+        val shouldFetchForecast = weatherEntity != null && HomeValueParser.weatherCondition(weatherState) != null
+        val forecastResponse = if (shouldFetchForecast) {
+            fetchForecast(context, configuration, currentCredentials.accessToken, weatherEntity!!)
         } else {
             null
         }
-        val forecast = forecastResponse?.let { HomeValueParser.forecast(it, WEATHER_ENTITY) }
+        val forecast = forecastResponse?.let { HomeValueParser.forecast(it, weatherEntity!!) }
+        val energy = configuration.energyEntity?.let { results[it]?.state }
+        val counter = configuration.counterEntity?.let { results[it]?.state }
+        val temperature = configuration.temperatureEntity?.let { results[it] }
+            ?.takeIf { it.status == 200 }?.state?.state
+            .let { HomeValueParser.weatherTemperature(it, weatherAttributes) }
+            ?: previous.temperature
+        val issueGroups = configuration.issuesEntity?.let { results[it]?.state?.attributes }
+            ?.let { attributes -> HomeValueParser.attributeText(attributes, configuration.issuesAttribute) }
+            ?.let(HouseReadings::issueNames)
 
+        val extra = when {
+            !anyStateFetched -> previous.details
+            !expanded -> previous.details
+            else -> HouseReadings.fromSensors(
+                energyAttributes = energy?.attributes,
+                energyState = energy?.state,
+                monthAttribute = configuration.monthAttribute,
+                yesterdayAttribute = configuration.yesterdayAttribute,
+                invoiceAttribute = configuration.invoiceAttribute,
+                projectedAttribute = configuration.projectedAttribute,
+                plugs = configuration.plugPowerEntity?.let { results[it]?.state?.state },
+                humidity = HomeValueParser.weatherHumidity(weatherAttributes)?.toString(),
+                mopBattery = configuration.vacuumBatteryEntity?.let { results[it]?.state?.state },
+                bellBattery = configuration.bellBatteryEntity?.let { results[it]?.state?.state },
+                visits = HomeValueParser.count(counter?.state),
+                lastChange = counter?.changed
+            ).copy(issueGroups = issueGroups)
+        }
+        val forecastMissing = shouldFetchForecast && forecast == null
         val next = HomeSnapshot(
-            temperature = stateValue(results, TEMP_ENTITY, previous.temperature) { HomeValueParser.number(it) },
-            watts = stateValue(results, WATTS_ENTITY, previous.watts) { HomeValueParser.number(it) },
-            kwh = if (KWH_ENTITY.isEmpty()) null else results[KWH_ENTITY]?.state?.let { entity ->
-                val key = BuildConfig.ENERGY_ATTRIBUTE
-                HomeValueParser.number(if (key.isEmpty()) entity.state else entity.attributes.nonEmptyString(key))
-            } ?: if (results[KWH_ENTITY]?.status == 200) null else previous.kwh,
-            visits = stateValue(results, VISITS_ENTITY, previous.visits) { HomeValueParser.count(it) },
-            mop = stateValue(results, MOP_ENTITY, previous.mop) { HomeValueParser.vacuumState(it) },
-            weather = stateValue(results, WEATHER_ENTITY, previous.weather) { HomeValueParser.weatherCondition(it) },
-            forecast = forecast ?: if (!anyStateFetched) previous.forecast else null,
-            issues = stateValue(results, ISSUES_ENTITY, previous.issues) { HomeValueParser.count(it) },
+            temperature = temperature,
+            watts = stateValue(results, configuration.powerEntity, previous.watts) {
+                HomeValueParser.number(it)
+            },
+            kwh = energy?.let {
+                HomeValueParser.configuredNumber(
+                    it.state, it.attributes, configuration.energyAttribute, stateWhenAttributeEmpty = true
+                )
+            } ?: if (configuration.energyEntity?.let(results::get)?.status == 200) null else previous.kwh,
+            visits = stateValue(results, configuration.counterEntity, previous.visits) {
+                HomeValueParser.count(it)
+            },
+            mop = stateValue(results, configuration.vacuumEntity, previous.mop) {
+                HomeValueParser.vacuumState(it)
+            },
+            weather = stateValue(results, configuration.weatherEntity, previous.weather) {
+                HomeValueParser.weatherCondition(it)
+            },
+            forecast = forecast ?: previous.forecast,
+            issues = stateValue(results, configuration.issuesEntity, previous.issues) {
+                HomeValueParser.count(it)
+            },
             updated = if (anyStateFetched) System.currentTimeMillis() else previous.updated,
             stale = !anyStateFetched,
-            partial = anyStateFetched && (!allStatesFetched || (WEATHER_ENTITY.isNotEmpty() && forecast == null))
+            partial = anyStateFetched && (!allStatesFetched || forecastMissing),
+            details = extra
         )
+        if (!configurationStillCurrent(context, configuration)) return false
         root.put(SNAPSHOT_KEY, next.toJson())
+        root.put(SNAPSHOT_ORIGIN_KEY, configuration.baseUrl)
+        root.put(SNAPSHOT_CONFIG_KEY, configuration.fingerprint)
         val saved = HomeVault.save(context, root)
         return saved && anyStateFetched
     }
 
-    private fun fetchForecast(accessToken: String): JSONObject? {
+    private fun fetchForecast(
+        context: Context,
+        configuration: Configuration,
+        accessToken: String,
+        weatherEntity: String
+    ): JSONObject? {
         val response = httpRequest(
+            context,
+            configuration,
             path = "/api/services/weather/get_forecasts?return_response",
             method = "POST",
             bearerToken = accessToken,
             jsonBody = JSONObject()
-                .put("entity_id", WEATHER_ENTITY)
+                .put("entity_id", weatherEntity)
                 .put("type", "daily")
                 .toString()
         ) ?: return null
         if (response.status !in 200..299) return null
         return parseJson(response.body)?.let { responseJson ->
             val serviceResponse = responseJson.optJSONObject("service_response") ?: return@let null
-            val weather = serviceResponse.optJSONObject(WEATHER_ENTITY) ?: return@let null
+            val weather = serviceResponse.optJSONObject(weatherEntity) ?: return@let null
             if (weather.optJSONArray("forecast") == null) return@let null
             JSONObject().put("result", JSONObject().put("response", serviceResponse))
         }
@@ -263,24 +355,39 @@ object HomeClient {
 
     private fun <T> stateValue(
         results: Map<String, StateResult>,
-        entityId: String,
+        entityId: String?,
         previous: T?,
         parse: (String?) -> T?
     ): T? {
-        if (entityId.isEmpty()) return null
+        if (entityId.isNullOrBlank()) return previous
         val result = results[entityId] ?: return previous
         if (result.status != 200) return previous
         return parse(result.state?.state)
     }
 
-    private suspend fun fetchAllowedStates(accessToken: String): Map<String, StateResult> = coroutineScope {
-        ALLOWED_STATE_ENTITIES.map { entityId ->
-            async(Dispatchers.IO) { entityId to fetchState(entityId, accessToken) }
+    private suspend fun fetchAllowedStates(
+        context: Context,
+        configuration: Configuration,
+        accessToken: String,
+        sensors: List<String>
+    ): Map<String, StateResult> = coroutineScope {
+        sensors.distinct().map { entityId ->
+            async(Dispatchers.IO) {
+                entityId to fetchState(context, configuration, entityId, accessToken)
+            }
         }.awaitAll().toMap()
     }
 
-    private fun fetchState(entityId: String, accessToken: String): StateResult {
+    private fun fetchState(
+        context: Context,
+        configuration: Configuration,
+        entityId: String,
+        accessToken: String
+    ): StateResult {
+        if (!entityPattern.matches(entityId)) return StateResult(status = -1)
         val response = httpRequest(
+            context,
+            configuration,
             path = "/api/states/$entityId",
             method = "GET",
             bearerToken = accessToken
@@ -290,22 +397,32 @@ object HomeClient {
         if (json.nonEmptyString("entity_id") != entityId) return StateResult(status = -1)
         val state = json.nonEmptyString("state")
         val attributes = json.optJSONObject("attributes") ?: JSONObject()
-        return StateResult(status = 200, state = EntityState(state, attributes))
+        return StateResult(status = 200, state = EntityState(state, attributes, json.nonEmptyString("last_changed")))
     }
 
-    private fun ensureFreshAccessToken(context: Context, root: JSONObject, credentials: Credentials): Credentials? {
+    private fun ensureFreshAccessToken(
+        context: Context,
+        root: JSONObject,
+        configuration: Configuration,
+        credentials: Credentials
+    ): Credentials? {
+        if (credentials.origin != configuration.baseUrl) return null
         if (credentials.accessToken.isNotBlank() &&
             credentials.expiresAt > System.currentTimeMillis() + TOKEN_REFRESH_MARGIN_MS
         ) return credentials
-        return requestRefreshedTokens(context, root, credentials)
+        return requestRefreshedTokens(context, root, configuration, credentials)
     }
 
     private fun requestRefreshedTokens(
         context: Context,
         root: JSONObject,
+        configuration: Configuration,
         credentials: Credentials
     ): Credentials? {
+        if (credentials.origin != configuration.baseUrl) return null
         val response = httpRequest(
+            context,
+            configuration,
             path = "/auth/token",
             method = "POST",
             form = linkedMapOf(
@@ -314,49 +431,102 @@ object HomeClient {
                 "client_id" to credentials.clientId
             )
         ) ?: return null
-        if (response.status !in 200..299) return null
+        if (response.status !in 200..299 || !configurationStillCurrent(context, configuration)) return null
         val json = parseJson(response.body) ?: return null
         val accessToken = json.nonEmptyString("access_token") ?: return null
         val refreshToken = json.nonEmptyString("refresh_token") ?: credentials.refreshToken
         val expiresIn = json.longValue("expires_in")?.coerceIn(1L, TimeUnit.DAYS.toSeconds(365)) ?: return null
-        val updated = Credentials(
+        val updated = credentials.copy(
             accessToken = accessToken,
             refreshToken = refreshToken,
-            clientId = credentials.clientId,
             expiresAt = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(expiresIn)
         )
         root.put(CREDENTIALS_KEY, updated.toJson())
         return updated.takeIf { HomeVault.save(context, root) }
     }
 
-    private fun credentials(root: JSONObject): Credentials? {
-        val stored = root.optJSONObject(CREDENTIALS_KEY) ?: return null
-        // Never send an existing access or refresh token to a newly configured host.
-        if (!configured || stored.nonEmptyString("origin") != HA_BASE) return null
+    private fun readCredentials(root: JSONObject): Credentials? =
+        root.optJSONObject(CREDENTIALS_KEY)?.let(::parseCredentials)
+
+    private fun parseCredentials(stored: JSONObject): Credentials? {
+        val refreshToken = stored.nonEmptyString("refresh_token") ?: return null
+        val clientId = stored.nonEmptyString("client_id") ?: return null
+        val origin = stored.nonEmptyString("origin") ?: return null
         return Credentials(
             accessToken = stored.nonEmptyString("access_token") ?: "",
-            refreshToken = stored.nonEmptyString("refresh_token") ?: return null,
-            clientId = stored.nonEmptyString("client_id") ?: return null,
+            refreshToken = refreshToken,
+            clientId = clientId,
+            origin = origin,
             expiresAt = stored.optLong("expires_at", 0L).coerceAtLeast(0L)
         )
     }
 
-    private fun markStale(context: Context, root: JSONObject, previous: HomeSnapshot): Boolean {
+    private fun bindStoredState(context: Context, root: JSONObject, configuration: Configuration): Boolean {
+        var changed = false
+        val credentials = root.optJSONObject(CREDENTIALS_KEY)
+        if (credentials != null && credentials.nonEmptyString("origin") != configuration.baseUrl) {
+            root.remove(CREDENTIALS_KEY)
+            changed = true
+        }
+        val pending = root.optJSONObject(PENDING_KEY)
+        if (pending != null && (pending.nonEmptyString("origin") != configuration.baseUrl ||
+                pending.nonEmptyString("configuration") != configuration.fingerprint)
+        ) {
+            root.remove(PENDING_KEY)
+            changed = true
+        }
+        val snapshot = root.optJSONObject(SNAPSHOT_KEY)
+        if (snapshot != null && (root.nonEmptyString(SNAPSHOT_ORIGIN_KEY) != configuration.baseUrl ||
+                root.nonEmptyString(SNAPSHOT_CONFIG_KEY) != configuration.fingerprint)
+        ) {
+            root.remove(SNAPSHOT_KEY)
+            root.remove(SNAPSHOT_ORIGIN_KEY)
+            root.remove(SNAPSHOT_CONFIG_KEY)
+            changed = true
+        }
+        return !changed || HomeVault.save(context, root)
+    }
+
+    private fun snapshotFor(root: JSONObject, configuration: Configuration): HomeSnapshot {
+        if (root.nonEmptyString(SNAPSHOT_ORIGIN_KEY) != configuration.baseUrl ||
+            root.nonEmptyString(SNAPSHOT_CONFIG_KEY) != configuration.fingerprint
+        ) return HomeSnapshot()
+        val snapshot = root.optJSONObject(SNAPSHOT_KEY)?.toHomeSnapshot() ?: return HomeSnapshot()
+        val age = System.currentTimeMillis() - snapshot.updated
+        return if (snapshot.updated <= 0L || age < 0L || age > SNAPSHOT_FRESH_MS) {
+            snapshot.copy(stale = true)
+        } else {
+            snapshot
+        }
+    }
+
+    private fun markStale(
+        context: Context,
+        root: JSONObject,
+        configuration: Configuration,
+        previous: HomeSnapshot
+    ): Boolean {
+        if (!configurationStillCurrent(context, configuration)) return false
         root.put(SNAPSHOT_KEY, previous.copy(stale = true).toJson())
+        root.put(SNAPSHOT_ORIGIN_KEY, configuration.baseUrl)
+        root.put(SNAPSHOT_CONFIG_KEY, configuration.fingerprint)
         HomeVault.save(context, root)
         return false
     }
 
     private fun httpRequest(
+        context: Context,
+        configuration: Configuration,
         path: String,
         method: String,
         bearerToken: String? = null,
         form: Map<String, String>? = null,
         jsonBody: String? = null
     ): HttpResponse? {
+        if (!configurationStillCurrent(context, configuration)) return null
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL("$HA_BASE$path").openConnection() as HttpURLConnection
+            connection = URL(configuration.baseUrl + path).openConnection() as HttpURLConnection
             connection.connectTimeout = 8_000
             connection.readTimeout = 12_000
             connection.instanceFollowRedirects = false
@@ -384,6 +554,56 @@ object HomeClient {
         } finally {
             connection?.disconnect()
         }
+    }
+
+    private fun configuration(context: Context): Configuration? {
+        val connections = Connections.read(context.applicationContext)
+        if (!connections.ready || connections.validationError() != null) return null
+        val baseUrl = validatedHttpsBase(connections["HA_URL"]) ?: return null
+        val fingerprintInput = Connections.fields.sorted().joinToString("\n") { key ->
+            "$key=${connections[key]}"
+        }
+        val fingerprint = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(fingerprintInput.toByteArray(StandardCharsets.UTF_8))
+        )
+        fun entity(key: String) = connections[key].takeIf { entityPattern.matches(it) }
+        fun attribute(key: String) = connections[key].takeIf { it.isNotBlank() && attributePattern.matches(it) }
+        return Configuration(
+            baseUrl = baseUrl,
+            fingerprint = fingerprint,
+            temperatureEntity = entity("TEMPERATURE_ENTITY"),
+            powerEntity = entity("POWER_ENTITY"),
+            energyEntity = entity("ENERGY_ENTITY"),
+            counterEntity = entity("COUNTER_ENTITY"),
+            vacuumEntity = entity("VACUUM_ENTITY"),
+            weatherEntity = entity("WEATHER_ENTITY"),
+            issuesEntity = entity("ISSUES_ENTITY"),
+            plugPowerEntity = entity("PLUG_POWER_ENTITY"),
+            vacuumBatteryEntity = entity("VACUUM_BATTERY_ENTITY"),
+            bellBatteryEntity = entity("BELL_BATTERY_ENTITY"),
+            energyAttribute = attribute("ENERGY_ATTRIBUTE").orEmpty(),
+            monthAttribute = attribute("MONTH_ATTRIBUTE").orEmpty(),
+            yesterdayAttribute = attribute("YESTERDAY_ATTRIBUTE").orEmpty(),
+            invoiceAttribute = attribute("INVOICE_ATTRIBUTE").orEmpty(),
+            projectedAttribute = attribute("PROJECTED_ATTRIBUTE").orEmpty(),
+            issuesAttribute = attribute("ISSUES_ATTRIBUTE").orEmpty()
+        )
+    }
+
+    private fun validatedHttpsBase(value: String): String? {
+        if (value.isBlank() || value.length > 2_048) return null
+        val uri = runCatching { URI(value).parseServerAuthority() }.getOrNull() ?: return null
+        if (uri.isOpaque || uri.scheme != "https" || uri.host.isNullOrBlank() ||
+            uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
+            uri.rawPath !in listOf("", "/") || '%' in uri.rawAuthority ||
+            uri.port !in -1..65_535 || uri.port == 0
+        ) return null
+        return "https://${uri.rawAuthority.lowercase(Locale.ROOT)}"
+    }
+
+    private fun configurationStillCurrent(context: Context, expected: Configuration): Boolean {
+        val current = configuration(context) ?: return false
+        return current.baseUrl == expected.baseUrl && current.fingerprint == expected.fingerprint
     }
 
     private fun readBoundedText(stream: InputStream): String {
@@ -429,9 +649,46 @@ object HomeClient {
         }
     }
 
+    private val entityPattern = Regex("[a-z][a-z0-9_]{0,62}\\.[a-z0-9_]{1,190}")
+    private val attributePattern = Regex("[a-zA-Z0-9_]{1,100}")
+
+    private data class Configuration(
+        val baseUrl: String,
+        val fingerprint: String,
+        val temperatureEntity: String?,
+        val powerEntity: String?,
+        val energyEntity: String?,
+        val counterEntity: String?,
+        val vacuumEntity: String?,
+        val weatherEntity: String?,
+        val issuesEntity: String?,
+        val plugPowerEntity: String?,
+        val vacuumBatteryEntity: String?,
+        val bellBatteryEntity: String?,
+        val energyAttribute: String,
+        val monthAttribute: String,
+        val yesterdayAttribute: String,
+        val invoiceAttribute: String,
+        val projectedAttribute: String,
+        val issuesAttribute: String
+    ) {
+        fun stateEntities(expanded: Boolean): List<String> = listOfNotNull(
+            temperatureEntity,
+            powerEntity,
+            energyEntity,
+            counterEntity,
+            vacuumEntity,
+            weatherEntity,
+            issuesEntity,
+            plugPowerEntity.takeIf { expanded },
+            vacuumBatteryEntity.takeIf { expanded },
+            bellBatteryEntity.takeIf { expanded }
+        ).distinct()
+    }
+
     private data class HttpResponse(val status: Int, val body: String)
 
-    private data class EntityState(val state: String?, val attributes: JSONObject)
+    private data class EntityState(val state: String?, val attributes: JSONObject, val changed: String?)
 
     private data class StateResult(val status: Int, val state: EntityState? = null)
 
@@ -439,23 +696,14 @@ object HomeClient {
         val accessToken: String,
         val refreshToken: String,
         val clientId: String,
+        val origin: String,
         val expiresAt: Long
     ) {
         fun toJson(): JSONObject = JSONObject()
-            .put("origin", HA_BASE)
             .put("access_token", accessToken)
             .put("refresh_token", refreshToken)
             .put("client_id", clientId)
+            .put("origin", origin)
             .put("expires_at", expiresAt)
     }
-
-    private val ALLOWED_STATE_ENTITIES = listOf(
-        TEMP_ENTITY,
-        WATTS_ENTITY,
-        KWH_ENTITY,
-        VISITS_ENTITY,
-        MOP_ENTITY,
-        WEATHER_ENTITY,
-        ISSUES_ENTITY
-    ).filter(String::isNotBlank).distinct()
 }

@@ -1,16 +1,25 @@
-# Copia este archivo como ambar.local.properties. Puedes dejar cualquier campo vacío.
-# Estos valores se incorporan al APK. Nunca pongas aquí contraseñas ni tokens.
+# Inventario de campos de la pantalla de conexiones. La compilación no lee este archivo.
+# Deja los valores vacíos en el repositorio. Usa la aplicación para configurar tus datos.
 AMBAR_HA_URL=
 AMBAR_DASHBOARD_PATH=
+AMBAR_DOT_URL=
 AMBAR_TEMPERATURE_ENTITY=
+AMBAR_WEATHER_ENTITY=
 AMBAR_POWER_ENTITY=
+AMBAR_PLUG_POWER_ENTITY=
 AMBAR_ENERGY_ENTITY=
 AMBAR_ENERGY_ATTRIBUTE=
+AMBAR_YESTERDAY_ATTRIBUTE=
+AMBAR_MONTH_ATTRIBUTE=
+AMBAR_INVOICE_ATTRIBUTE=
+AMBAR_PROJECTED_ATTRIBUTE=
 AMBAR_COUNTER_ENTITY=
 AMBAR_COUNTER_LABEL=
 AMBAR_VACUUM_ENTITY=
 AMBAR_VACUUM_LABEL=
-AMBAR_WEATHER_ENTITY=
+AMBAR_VACUUM_BATTERY_ENTITY=
+AMBAR_BELL_BATTERY_ENTITY=
+AMBAR_BELL_LABEL=
 AMBAR_ISSUES_ENTITY=
 AMBAR_ISSUES_LABEL=
-AMBAR_DOT_URL=
+AMBAR_ISSUES_ATTRIBUTE=

@@ -1,5 +1,7 @@
 package dev.ambar.widgets
 
+import android.appwidget.AppWidgetHostView
+import android.widget.ListView
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Parcel
@@ -21,12 +23,13 @@ class WidgetTest {
         val specs = listOf(
             Triple(Kind.TODAY,313,166), Triple(Kind.MONTH,371,451), Triple(Kind.CLOCK,211,137),
             Triple(Kind.HOME,211,294),Triple(Kind.WEATHER,313,166),Triple(Kind.MONTH,280,300),
-            Triple(Kind.TODAY,240,115),Triple(Kind.HOME,168,190),Triple(Kind.CLOCK,142,90)
+            Triple(Kind.TODAY,240,115),Triple(Kind.HOME,168,190),Triple(Kind.CLOCK,142,90),
+            Triple(Kind.WEATHER,376,210),Triple(Kind.WEATHER,313,67),Triple(Kind.MONTH,376,679)
         )
         instrumentation.runOnMainSync {
             for ((kind, width, height) in specs) {
                 val demo = CardData.sample(kind)
-                val style = if (width <= 280 && kind == Kind.MONTH) Style(scale=1.15f) else Style()
+                val style = if (width <= 280 && kind == Kind.MONTH) Style(scale=1.15f) else demo.instance.style
                 val model = demo.copy(preview=false,instance=Instance(15000+kind.ordinal,kind,style),
                     selected=if (width==280) LocalDate.of(2027,5,1) else demo.selected)
                 val rv = WidgetDrawing.render(context, model,width.toFloat(),height.toFloat())
@@ -37,7 +40,7 @@ class WidgetTest {
                     parcel.setDataPosition(0)
                     RemoteViews.CREATOR.createFromParcel(parcel)
                 } finally { parcel.recycle() }
-                val container=FrameLayout(context)
+                val container=AppWidgetHostView(context)
                 val widget=copy.apply(context,container)
                 container.addView(widget)
                 val w = (width*context.resources.displayMetrics.density).toInt()
@@ -49,7 +52,7 @@ class WidgetTest {
                 val minimum = when (kind) {
                     Kind.TODAY -> 12
                     Kind.CLOCK -> 2
-                    Kind.MONTH -> 42
+                    Kind.MONTH -> 33
                     Kind.HOME -> 7
                     Kind.WEATHER -> 4
                 }
@@ -64,7 +67,86 @@ class WidgetTest {
                 val result=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
                 container.draw(Canvas(result))
                 assertTrue(result.getPixel(w/2,h/2)!=0)
-                context.openFileOutput("sample-$kind-$width.png",0).use { result.compress(Bitmap.CompressFormat.PNG,100,it) }
+                if (kind == Kind.WEATHER) {
+                    val actions = (0 until hits.childCount).map { hits.getChildAt(it).contentDescription.toString() }
+                    assertTrue(actions.contains("Abrir Dot en ChatGPT"))
+                    assertTrue(actions.any { it.startsWith("Abrir calendario, Viernes, 18 may.") })
+                    assertTrue(actions.any { it.startsWith("Actualizar datos de Casa") })
+                    if (height >= 166) {
+                        assertEquals("El fondo debe quedar visible", 0, result.getPixel(w/2,h*9/10))
+                        assertTrue(android.graphics.Color.alpha(result.getPixel(w/2, h/15)) in 170..200)
+                    }
+                }
+                context.openFileOutput("sample-$kind-$width-$height.png",0).use { result.compress(Bitmap.CompressFormat.PNG,100,it) }
+            }
+        }
+    }
+    @Test fun shiftConnectsEveryDayOfTheWeekAndCanBeHidden() {
+        instrumentation.runOnMainSync {
+            val model = CardData.sample(Kind.MONTH).copy(preview = false)
+            val host = AppWidgetHostView(context)
+            val width = (376 * context.resources.displayMetrics.density).toInt()
+            val height = (679 * context.resources.displayMetrics.density).toInt()
+            val y = ((115f + (2 + .765f) * 298f / 5) * height / 624).toInt()
+            for (details in listOf(true, false)) {
+                val data = model.copy(instance = Instance(19579, Kind.MONTH, Style(details = details, titles = false)))
+                val widget = WidgetDrawing.render(context, data, 376f, 679f).apply(context, host)
+                widget.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                widget.layout(0, 0, width, height)
+                val target = widget.findViewById<FrameLayout>(R.id.targets)
+                val labels = (0 until target.childCount).map { target.getChildAt(it).contentDescription.toString() }
+                assertEquals(if (details) 7 else 0, labels.count { it.contains("varios días") })
+                assertTrue(labels.none { it.contains("Festival") })
+                val list = widget.findViewById<ListView>(R.id.day_list)
+                assertEquals(4, list.count)
+                val label = list.getChildAt(0).findViewById<View>(R.id.appointment).contentDescription.toString()
+                assertTrue(label, label.contains("14–20") && label.contains("Ocupado"))
+                assertFalse(label.contains("Festival"))
+                val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                widget.draw(Canvas(image))
+                for (column in 0..6) {
+                    val x = ((21f + (column + .5f) * 476f / 7f) * width / 518f).toInt()
+                    assertEquals("Tramo en el día $column", details,
+                        android.graphics.Color.green(image.getPixel(x, y)) > 130)
+                }
+                image.recycle()
+            }
+        }
+    }
+
+    @Test fun coverUsesJustATappableStatusDotForNetworkState() {
+        instrumentation.runOnMainSync {
+            val sample = CardData.sample(Kind.WEATHER).copy(preview = false)
+            val ok = sample.home
+            for ((reading, green) in listOf(ok to true, ok.copy(partial=true) to false,
+                ok.copy(stale=true) to false, ok.copy(updated=0) to false)) {
+                for ((width,height) in listOf(376 to 210, 313 to 67)) {
+                    val widget = WidgetDrawing.render(context, sample.copy(home=reading),
+                        width.toFloat(), height.toFloat()).apply(context, AppWidgetHostView(context))
+                    val image = (widget.findViewById<android.widget.ImageView>(R.id.surface)
+                        .drawable as android.graphics.drawable.BitmapDrawable).bitmap
+                    val oneRow = height == 67
+                    val x = ((if (oneRow) 334f else 318f) * image.width / 497).toInt()
+                    val y = if (oneRow) (71f * image.height / 104).toInt() else (39f * image.width / 497).toInt()
+                    val color = image.getPixel(x,y)
+                    assertEquals(green, android.graphics.Color.green(color) > android.graphics.Color.red(color))
+                }
+            }
+        }
+    }
+
+    @Test fun dateAndDotStayAvailableWithoutHomeAssistant() {
+        instrumentation.runOnMainSync {
+            val model = CardData.sample(Kind.WEATHER).copy(preview = false, linked = false)
+            listOf(67f, 166f).forEach { h ->
+                val host = AppWidgetHostView(context)
+                val view = WidgetDrawing.render(context, model, 313f, h).apply(context, host)
+                val targets = view.findViewById<FrameLayout>(R.id.targets)
+                val labels = (0 until targets.childCount).map { targets.getChildAt(it).contentDescription.toString() }
+                assertTrue(labels.any { it.startsWith("Abrir calendario") })
+                assertTrue("Abrir Dot en ChatGPT" in labels)
+                assertTrue(labels.any { it.startsWith("Vincular Home Assistant") })
             }
         }
     }

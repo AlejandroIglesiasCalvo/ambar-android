@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Brush
@@ -62,8 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ambar.widgets.Instance
 import dev.ambar.widgets.Kind
-import dev.ambar.widgets.BuildConfig
-import dev.ambar.widgets.home.HomeClient
 import dev.ambar.widgets.Style
 import dev.ambar.widgets.UiAction
 import dev.ambar.widgets.UiState
@@ -123,6 +122,21 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
         Surface(modifier = Modifier.fillMaxSize(), color = Graphite) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                 val expanded = maxWidth >= 600.dp
+                val compactHomeScroll = rememberScrollState()
+                val editScroll = remember(state.editingConnections, state.editing?.id) { ScrollState(0) }
+                val compactScroll = if (state.editingConnections || state.editing != null) {
+                    editScroll
+                } else {
+                    compactHomeScroll
+                }
+                val expandedListScroll = rememberScrollState()
+                val expandedHomeScroll = rememberScrollState()
+                val expandedEditorScroll = remember(state.editingConnections, state.editing?.id) { ScrollState(0) }
+                val expandedRightScroll = if (state.editingConnections || state.editing != null) {
+                    expandedEditorScroll
+                } else {
+                    expandedHomeScroll
+                }
 
                 Column(modifier = Modifier.fillMaxSize()) {
                     Header(
@@ -142,6 +156,16 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                 .padding(bottom = 12.dp)
                         )
                     }
+                    state.connectionError?.let { error ->
+                        MessageCard(
+                            message = error,
+                            onDismiss = null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 12.dp)
+                        )
+                    }
 
                     if (expanded) {
                         Row(
@@ -155,7 +179,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
+                                    .verticalScroll(expandedListScroll),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 WidgetLibrary(state, onAction)
@@ -166,7 +190,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
+                                    .verticalScroll(expandedRightScroll),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 val editing = state.editing
@@ -181,12 +205,17 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                         },
                                         onCancel = { onAction(UiAction.Cancel) }
                                     )
+                                    CalendarAccess(state, onAction)
+                                    ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
+                                    DotAccess(state.busy, onAction)
+                                } else if (state.editingConnections) {
+                                    ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
                                 } else {
+                                    ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
                                     IntroCard()
+                                    CalendarAccess(state, onAction)
+                                    DotAccess(state.busy, onAction)
                                 }
-                                CalendarAccess(state, onAction)
-                                HomeAccount(state, onAction) { confirmLogout = true }
-                                DotAccess(state.busy, onAction)
                             }
                         }
                     } else {
@@ -194,7 +223,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
+                                .verticalScroll(compactScroll)
                                 .padding(horizontal = 20.dp)
                                 .padding(bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -211,11 +240,13 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                     },
                                     onCancel = { onAction(UiAction.Cancel) }
                                 )
+                            } else if (state.editingConnections) {
+                                ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
                             } else {
+                                ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
                                 WidgetLibrary(state, onAction)
                                 ConfiguredWidgets(state.instances, onAction)
                                 CalendarAccess(state, onAction)
-                                HomeAccount(state, onAction) { confirmLogout = true }
                                 DotAccess(state.busy, onAction)
                             }
                         }
@@ -287,7 +318,7 @@ private fun IntroCard() {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Personaliza Ámbar", style = MaterialTheme.typography.titleLarge, color = Ink)
             Text(
-                "Usa Hoy en la pantalla exterior y el calendario mensual en la interior. Puedes personalizar cada widget por separado.",
+                "Añade widgets y ajusta cada uno por separado. Puedes usar el calendario sin vincular ninguna cuenta.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MutedInk
             )
@@ -308,7 +339,7 @@ private fun WidgetLibrary(state: UiState, onAction: (UiAction) -> Unit) {
                 onDismiss = null
             )
         }
-        Kind.values().forEach { kind ->
+        listOf(Kind.WEATHER, Kind.MONTH, Kind.TODAY, Kind.CLOCK, Kind.HOME).forEach { kind ->
             WidgetOption(
                 kind = kind,
                 enabled = state.pinSupported && !state.busy,
@@ -417,7 +448,7 @@ private fun InstanceEditor(
                 TextButton(onClick = onCancel, enabled = !busy) { Text("Cancelar") }
             }
 
-            LivePreview(instance.kind, style)
+            LivePreview(instance, style)
             SliderSetting(
                 title = "Transparencia del fondo",
                 valueLabel = "${(100 - style.opacity).coerceIn(0, 45)} %",
@@ -558,59 +589,6 @@ private fun CalendarAccess(state: UiState, onAction: (UiAction) -> Unit) {
 }
 
 @Composable
-private fun HomeAccount(state: UiState, onAction: (UiAction) -> Unit, onAskLogout: () -> Unit) {
-    SurfaceCard {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionHeading(
-                title = "Mi casa",
-                supportingText = "Consulta el consumo, la temperatura y el estado de tus dispositivos."
-            )
-            if (!HomeClient.configured) {
-                Text(
-                    "Esta compilación no incluye Home Assistant. Para activarlo, configura el servidor y las entidades en ambar.local.properties antes de compilar.",
-                    style = MaterialTheme.typography.bodyMedium, color = MutedInk
-                )
-                return@Column
-            }
-            StatusLine(
-                label = if (state.linked) {
-                    state.homeStatus.ifBlank { "Cuenta vinculada" }
-                } else {
-                    "Cuenta sin vincular"
-                },
-                positive = state.linked
-            )
-            if (state.linked) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = { onAction(UiAction.Refresh) },
-                        enabled = !state.busy,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Actualizar")
-                    }
-                    TextButton(
-                        onClick = onAskLogout,
-                        enabled = !state.busy,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Cerrar sesión")
-                    }
-                }
-            } else {
-                Button(
-                    onClick = { onAction(UiAction.Login) },
-                    enabled = !state.busy,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Vincular Home Assistant")
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ServiceCard(
     title: String,
     description: String,
@@ -658,8 +636,7 @@ private fun DotAccess(busy: Boolean, onAction: (UiAction) -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeading(title = "Acceso a Dot")
             Text(
-                if (BuildConfig.DOT_URL.isBlank()) "Este acceso abre ChatGPT. Para acceder a Dot, configura su enlace antes de compilar."
-                else "Abre Dot en ChatGPT. Para iniciar una llamada puede que tengas que tocar el teléfono.",
+                "Abre la app oficial de ChatGPT. Para hablar con Dot, puede que tengas que tocar el icono del teléfono.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MutedInk
             )
@@ -733,13 +710,18 @@ private fun BrandGem(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun LivePreview(kind: Kind, style: Style) {
+private fun LivePreview(instance: Instance, style: Style) {
     val context = LocalContext.current
+    val kind = instance.kind
     val aspect = when (kind) {
         Kind.TODAY, Kind.WEATHER -> 313f/166
         Kind.CLOCK -> 211f/137
-        Kind.HOME -> 211f/294
-        Kind.MONTH -> 371f/451
+        Kind.HOME, Kind.MONTH -> remember(instance.id) {
+            val options = android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetOptions(instance.id)
+            val width = options.getInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+            val height = options.getInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+            if (width > 0 && height > 0) width.toFloat() / height else if (kind == Kind.HOME) 211f/294 else 313f/566
+        }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Vista previa con datos de ejemplo", style = MaterialTheme.typography.labelMedium, color = MutedInk)
@@ -749,7 +731,7 @@ private fun LivePreview(kind: Kind, style: Style) {
             val width = minOf(maxWidth, 224.dp * aspect)
             val height = width / aspect
             val remote = remember(kind, style, width, height) {
-                val data = CardData.sample(kind).copy(instance = Instance(-1, kind, style))
+                val data = CardData.sample(kind).copy(instance = instance.copy(id = -1, style = style))
                 WidgetDrawing.render(context, data, width.value, height.value)
             }
             AndroidView(
@@ -855,16 +837,17 @@ private fun DrawScope.drawKindGlyph(kind: Kind) {
 }
 
 private fun widgetDescription(kind: Kind): String = when (kind) {
-    Kind.TODAY -> "Semana, citas y Dot"
-    Kind.MONTH -> "Mes y próximos eventos"
+    Kind.TODAY -> "Agenda semanal y citas"
+    Kind.MONTH -> "Calendario mensual y agenda"
     Kind.CLOCK -> "Hora y acceso a Dot"
     Kind.HOME -> "Consumo y dispositivos"
-    Kind.WEATHER -> "Temperatura y condiciones"
+    Kind.WEATHER -> "Fecha y previsión meteorológica"
 }
 
 private fun detailDescription(kind: Kind): String = when (kind) {
-    Kind.HOME -> "Muestra el contador y el robot si están configurados."
+    Kind.HOME -> "Muestra datos de consumo y el estado de los dispositivos configurados."
     Kind.MONTH -> "Muestra indicadores en los días con eventos."
-    Kind.TODAY -> "Marca con puntos los días que tienen citas."
-    Kind.CLOCK, Kind.WEATHER -> "Incluye la previsión de los próximos días."
+    Kind.TODAY -> "Muestra información adicional de las citas."
+    Kind.WEATHER -> "Muestra previsión y condiciones meteorológicas."
+    Kind.CLOCK -> "Muestra la fecha junto a la hora."
 }

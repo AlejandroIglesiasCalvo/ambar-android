@@ -1,0 +1,19 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/appointment" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:orientation="horizontal"
+    android:layoutDirection="ltr" android:gravity="center_vertical"
+    android:importantForAccessibility="yes">
+    <TextView android:id="@+id/event_time" android:layout_width="72dp"
+        android:layout_height="42dp" android:gravity="center_vertical|start"
+        android:fontFamily="sans-serif" android:singleLine="true"
+        android:includeFontPadding="false" android:letterSpacing="-0.018"
+        android:importantForAccessibility="no" android:textColor="#D8D7D3"/>
+    <TextView android:id="@+id/event_color" android:layout_width="3dp"
+        android:layout_height="16dp" android:importantForAccessibility="no"/>
+    <TextView android:id="@+id/event_title" android:layout_width="0dp"
+        android:layout_weight="1" android:layout_height="wrap_content"
+        android:fontFamily="sans-serif-medium" android:ellipsize="end"
+        android:singleLine="true" android:includeFontPadding="false"
+        android:letterSpacing="-0.014" android:importantForAccessibility="no"
+        android:textColor="#F7F5EF"/>
+</LinearLayout>
