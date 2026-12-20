@@ -1,0 +1,14 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:layoutDirection="ltr">
+    <ImageView android:id="@+id/surface" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:scaleType="fitXY"
+        android:importantForAccessibility="no"/>
+    <FrameLayout android:id="@+id/targets" android:layout_width="match_parent"
+        android:layout_height="match_parent"/>
+    <ListView android:id="@+id/day_list" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:visibility="gone" android:divider="@null"
+        android:dividerHeight="0dp" android:scrollbars="vertical" android:scrollbarStyle="insideOverlay"
+        android:cacheColorHint="@android:color/transparent" android:overScrollMode="ifContentScrolls"
+        android:listSelector="@android:color/transparent"/>
+</FrameLayout>

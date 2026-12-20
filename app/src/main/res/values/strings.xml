@@ -24,4 +24,6 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>
+    <string name="custom">Mis widgets</string>
+    <string name="custom_description">Crea un diseño o elige una plantilla de la biblioteca de Ámbar.</string>
 </resources>

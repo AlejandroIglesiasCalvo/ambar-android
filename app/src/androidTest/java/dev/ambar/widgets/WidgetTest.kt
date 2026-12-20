@@ -50,6 +50,7 @@ class WidgetTest {
                 container.layout(0,0,w,h)
                 val hits=widget.findViewById<FrameLayout>(R.id.targets)
                 val minimum = when (kind) {
+                    Kind.CUSTOM -> error("Covered by StudioIntegrationTest")
                     Kind.TODAY -> 12
                     Kind.CLOCK -> 2
                     Kind.MONTH -> 33

@@ -79,7 +79,7 @@ private val Amber = Color(0xFFF2BB72)
 private val Outline = Color(0xFF49443D)
 private val Success = Color(0xFFA6D2B4)
 
-private val AmbarColors = darkColorScheme(
+internal val AmbarColors = darkColorScheme(
     primary = Amber,
     onPrimary = Graphite,
     primaryContainer = Color(0xFF4B3927),
@@ -184,6 +184,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                                     .verticalScroll(expandedListScroll),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
+                                StudioButton(state.busy)
                                 WidgetLibrary(state, onAction)
                                 ConfiguredWidgets(state.instances, onAction)
                             }
@@ -249,6 +250,7 @@ fun AmbarScreen(state: UiState, onAction: (UiAction) -> Unit) {
                             } else if (state.editingConnections) {
                                 ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
                             } else {
+                                StudioButton(state.busy)
                                 ConnectionSettingsPanel(state, onAction) { confirmLogout = true }
                                 WidgetLibrary(state, onAction)
                                 ConfiguredWidgets(state.instances, onAction)
@@ -331,6 +333,22 @@ private fun IntroCard() {
                 color = MutedInk
             )
         }
+    }
+}
+
+@Composable
+private fun StudioButton(busy: Boolean, widgetId: Int? = null) {
+    val context = LocalContext.current
+    Button(
+        onClick = {
+            val intent = android.content.Intent(context, dev.ambar.widgets.studio.StudioActivity::class.java)
+            if (widgetId != null) intent.putExtra("widget", widgetId)
+            context.startActivity(intent)
+        },
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(if (widgetId == null) "Mis widgets" else "Editar diseño")
     }
 }
 
@@ -479,6 +497,8 @@ private fun InstanceEditor(
                 TextButton(onClick = onCancel, enabled = !busy) { Text("Cancelar") }
             }
 
+            StudioButton(busy, instance.id)
+            if (instance.kind == Kind.CUSTOM) return@Column
             LivePreview(instance, style)
             val maxTransparency = if (instance.kind.isLock) 100 else 45
             SliderSetting(
@@ -640,6 +660,7 @@ private fun PreferenceSwitch(
 
 @Composable
 private fun CalendarAccess(state: UiState, onAction: (UiAction) -> Unit) {
+    val context = LocalContext.current
     ServiceCard(
         title = "Calendario",
         description = "Ámbar necesita permiso de lectura para mostrar tus citas.",
@@ -647,7 +668,16 @@ private fun CalendarAccess(state: UiState, onAction: (UiAction) -> Unit) {
         positive = state.calendar,
         busy = state.busy,
         actionLabel = if (state.calendar) "Gestionar acceso" else "Conceder acceso",
-        onAction = { onAction(UiAction.Calendar) }
+        onAction = { onAction(UiAction.Calendar) },
+        extra = {
+            if (state.calendar) TextButton(
+                onClick = {
+                    context.startActivity(android.content.Intent(context,
+                        dev.ambar.widgets.agenda.BirthdayActivity::class.java))
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Cumpleaños · Solo punto") }
+        }
     )
 }
 
@@ -659,7 +689,8 @@ private fun ServiceCard(
     positive: Boolean,
     busy: Boolean,
     actionLabel: String,
-    onAction: () -> Unit
+    onAction: () -> Unit,
+    extra: @Composable () -> Unit = {}
 ) {
     SurfaceCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -672,6 +703,7 @@ private fun ServiceCard(
             ) {
                 Text(actionLabel)
             }
+            extra()
         }
     }
 }
@@ -699,7 +731,7 @@ private fun LocalWeatherAccess() {
     SurfaceCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeading(title = "Tiempo local")
-            Text("Elige ubicación precisa o aproximada para la previsión de ambas pantallas.",
+            Text("Elige la precisión de tu ubicación, los avisos y tu horario de descanso.",
                 style = MaterialTheme.typography.bodyMedium, color = MutedInk)
             FilledTonalButton(
                 onClick = { context.startActivity(dev.ambar.widgets.weather.WeatherActivity.intent(context)) },
@@ -793,7 +825,7 @@ private fun LivePreview(instance: Instance, style: Style) {
     val context = LocalContext.current
     val kind = instance.kind
     val aspect = when (kind) {
-        Kind.TODAY, Kind.WEATHER -> 313f/166
+        Kind.CUSTOM, Kind.TODAY, Kind.WEATHER -> 313f/166
         Kind.CLOCK -> 211f/137
         Kind.LOCK_CLOCK, Kind.LOCK_AGENDA -> remember(instance.id) {
             val options = android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetOptions(instance.id)
@@ -867,7 +899,7 @@ private fun DrawScope.drawKindGlyph(kind: Kind) {
     }
 
     when (kind) {
-        Kind.TODAY, Kind.LOCK_AGENDA -> {
+        Kind.CUSTOM, Kind.TODAY, Kind.LOCK_AGENDA -> {
             roundRect(3f, 4f, 18f, 17f)
             line(3.5f, 9f, 20.5f, 9f)
             line(7f, 2.5f, 7f, 6f)
@@ -926,6 +958,7 @@ private fun DrawScope.drawKindGlyph(kind: Kind) {
 }
 
 private fun widgetDescription(kind: Kind): String = when (kind) {
+    Kind.CUSTOM -> "Diseño personalizado"
     Kind.LOCK_CLOCK -> "Reloj, fecha y previsión meteorológica"
     Kind.LOCK_AGENDA -> "Citas de hoy y estado de los accesorios"
     Kind.TODAY -> "Agenda semanal y citas"
@@ -936,6 +969,7 @@ private fun widgetDescription(kind: Kind): String = when (kind) {
 }
 
 private fun detailDescription(kind: Kind): String = when (kind) {
+    Kind.CUSTOM -> "Configura los bloques desde Mis widgets."
     Kind.LOCK_CLOCK -> "Muestra el estado del tiempo si hay espacio."
     Kind.LOCK_AGENDA -> "Puede mostrar lugares de las citas y niveles de batería de los accesorios conectados."
     Kind.HOME -> "Muestra datos de consumo y el estado de los dispositivos configurados."

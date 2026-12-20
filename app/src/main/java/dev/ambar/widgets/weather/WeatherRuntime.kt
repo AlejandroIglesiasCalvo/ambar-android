@@ -1,5 +1,6 @@
 package dev.ambar.widgets.weather
 
+import dev.ambar.widgets.studio.StudioRuntime
 import android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
 import android.Manifest.permission.ACCESS_COARSE_LOCATION
 import android.Manifest.permission.ACCESS_FINE_LOCATION
@@ -126,8 +127,7 @@ internal object WeatherRuntime {
         return LocalWeather.decode(WeatherVault.load(c), now)
     }
 
-    fun needed(c: Context) = Store.widgets(c).any { it.kind == Kind.WEATHER || it.kind == Kind.LOCK_CLOCK ||
-        (it.kind == Kind.HOME && dev.ambar.widgets.home.HomeClient.linked(c)) }
+    fun needed(c: Context) = Store.widgets(c).any { StudioRuntime.weather(c, it) }
 
     fun sync(c: Context, needed: Boolean) {
         val work = WorkManager.getInstance(c)
@@ -144,10 +144,13 @@ internal object WeatherRuntime {
         prefs(c).edit().putBoolean("open_meteo_consent_v1", value)
             .putBoolean("precise_forecast_v1", value && precise).commit()
         if (!value) {
-            lock.withLock { WeatherVault.clear(c, removeKey = true) }
+            lock.withLock {
+                WeatherVault.clear(c, removeKey = true)
+                WeatherNotices.enable(c, false)
+            }
         }
         sync(c, needed(c))
-        if (!value) Tasks.redraw(c) { it.kind.hasWeather }
+        if (!value) Tasks.redraw(c) { StudioRuntime.weather(c, it) }
     }
 
     // Passing a foreground activity's visibility check prevents requests after a user leaves it.
@@ -157,11 +160,15 @@ internal object WeatherRuntime {
         fetch: (Cell) -> JSONObject = Forecast::request
     ): LocalWeather = withContext(Dispatchers.IO) {
         lock.withLock {
+            WeatherNotices.observe(c)
             fun authorized() = blocked(c) == null && (visible?.invoke() == true || automatic(c))
             if (!authorized()) return@withLock snapshot(c)
             val previous = snapshot(c)
             if (visible == null && previous.fresh(System.currentTimeMillis()) &&
-                System.currentTimeMillis() - previous.updated < 5 * 60_000L) return@withLock previous
+                System.currentTimeMillis() - previous.updated < 5 * 60_000L) {
+                WeatherNotices.observe(c, previous)
+                return@withLock previous
+            }
             val next = try {
                 if (c.getSystemService(ConnectivityManager::class.java)?.activeNetwork == null) {
                     throw java.io.IOException()
@@ -190,6 +197,7 @@ internal object WeatherRuntime {
                 WeatherVault.clear(c)
                 return@withLock LocalWeather(problem = "Tiempo no disponible")
             }
+            if (next.available && authorized()) WeatherNotices.observe(c, next)
             if (next.available && needed(c)) {
                 // A local redraw, even for "while using". This worker never reads location.
                 WorkManager.getInstance(c).enqueueUniqueWork(EXPIRY, ExistingWorkPolicy.REPLACE,
@@ -200,10 +208,11 @@ internal object WeatherRuntime {
         }
     }
 
-    suspend fun redraw(c: Context) = Tasks.redraw(c) { it.kind.hasWeather }
+    suspend fun redraw(c: Context) = Tasks.redraw(c) { StudioRuntime.weather(c, it) }
 
     suspend fun age(c: Context) = withContext(Dispatchers.IO) {
         lock.withLock {
+            WeatherNotices.observe(c)
             val stored = WeatherVault.load(c)
             if (!enabled(c) || !allowed(c) || !locationOn(c) ||
                 (stored != null && stored.optLong("updated") > 0L &&

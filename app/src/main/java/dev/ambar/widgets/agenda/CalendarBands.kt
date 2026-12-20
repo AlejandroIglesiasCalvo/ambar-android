@@ -34,6 +34,7 @@ internal fun calendarBands(
         for (column in 0..6) {
             val date = monday.plusDays(column.toLong())
             for (event in byDay[date].orEmpty()) {
+                if (event.dotOnly) continue
                 val range = AgendaLogic.occupiedRange(event.start, event.end, event.allDay, zone) ?: continue
                 // A single day is a dot, even when another occurrence has the same series ID or title.
                 if (range.start == range.endInclusive || date !in range) continue

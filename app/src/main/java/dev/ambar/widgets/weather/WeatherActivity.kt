@@ -1,10 +1,12 @@
 package dev.ambar.widgets.weather
 
 import android.Manifest
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,11 +16,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /** Explicit opt-in before the first location query. No background permission prompt. */
 class WeatherActivity : ComponentActivity() {
@@ -31,6 +37,11 @@ class WeatherActivity : ComponentActivity() {
     private var granted by mutableStateOf(false)
     private var precise by mutableStateOf(false)
     private var auto by mutableStateOf(false)
+    private var hasWeatherWidget by mutableStateOf(false)
+    private var alerts by mutableStateOf(false)
+    private var notificationsAllowed by mutableStateOf(false)
+    private var quiet by mutableStateOf(QuietHours())
+    private var preview by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private var status by mutableStateOf("")
     @Volatile private var visible = false
@@ -42,6 +53,82 @@ class WeatherActivity : ComponentActivity() {
         afterGrant = granted
         if (!granted) status = "Sin permiso. Puedes cambiarlo en Ajustes de Android."
         if (granted && visible) updateNow()
+    }
+
+    private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok && WeatherNotices.allowed(this)) changeAlerts(true) else {
+            status = "Los avisos están desactivados. La previsión del widget sigue disponible."
+            readState()
+        }
+    }
+
+    private fun notificationSettings() {
+        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+    }
+
+    private fun changeAlerts(value: Boolean) {
+        if (value && !WeatherNotices.allowed(this)) {
+            if (Build.VERSION.SDK_INT >= 33) requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else notificationSettings()
+        } else {
+            busy = true
+            lifecycleScope.launch {
+                try {
+                    withContext(Dispatchers.IO) { WeatherNotices.enable(applicationContext, value) }
+                    status = ""
+                    readState()
+                } finally { busy = false }
+            }
+        }
+    }
+
+    private fun changeQuietHours(value: QuietHours) {
+        if (!value.valid) {
+            status = "Elige horas distintas para empezar y terminar el descanso."
+            return
+        }
+        busy = true
+        lifecycleScope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) { WeatherNotices.saveSchedule(applicationContext, value) }
+                status = if (saved) "" else "No se ha podido guardar el horario de descanso."
+                readState()
+            } finally { busy = false }
+        }
+    }
+
+    private fun pickTime(start: Boolean) {
+        val minute = if (start) quiet.start else quiet.end
+        TimePickerDialog(this, { _, hour, minutes ->
+            val selected = hour * 60 + minutes
+            changeQuietHours(if (start) quiet.copy(start = selected) else quiet.copy(end = selected))
+        }, minute / 60, minute % 60, true).show()
+    }
+
+    @Composable
+    private fun QuietHoursEditor() {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Silenciar durante el descanso", Modifier.weight(1f))
+            Switch(checked = quiet.enabled, enabled = !busy,
+                onCheckedChange = { changeQuietHours(quiet.copy(enabled = it)) })
+        }
+        if (!quiet.enabled) return
+        fun time(minutes: Int) = String.format(Locale.ROOT, "%02d:%02d", minutes / 60, minutes % 60)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { pickTime(true) }) {
+                Text("Desde " + time(quiet.start))
+            }
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = { pickTime(false) }) {
+                Text("Hasta " + time(quiet.end))
+            }
+        }
+        Text("Durante este horario local, Ámbar pausa los avisos del tiempo todos los días.")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Resumen al terminar el descanso", Modifier.weight(1f))
+            Switch(checked = quiet.summary, enabled = !busy,
+                onCheckedChange = { changeQuietHours(quiet.copy(summary = it)) })
+        }
+        if (quiet.summary) Text("Recibirás el resumen con la primera previsión reciente tras el descanso.")
     }
 
     private fun activate(fine: Boolean) {
@@ -72,7 +159,7 @@ class WeatherActivity : ComponentActivity() {
                             busy -> "Actualizando…"
                             !opted -> "Desactivado"
                             !granted -> "Sin acceso a ubicación"
-                            auto -> "Automático · cada 30 min"
+                            auto && hasWeatherWidget -> "Automático · cada 30 min"
                             else -> "Actualización al tocar"
                         }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
                         if (opted && granted) Text(if (precise) "Ubicación precisa" else "Ubicación aproximada")
@@ -85,6 +172,23 @@ class WeatherActivity : ComponentActivity() {
                             Button(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { updateNow() }) {
                                 Text("Actualizar ahora")
                             }
+                        }
+                        if (opted && granted) {
+                            if (preview.isNotBlank()) Text(preview)
+                            HorizontalDivider()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Avisos del tiempo", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                                Switch(checked = alerts, onCheckedChange = ::changeAlerts, enabled = !busy)
+                            }
+                            Text("Lluvia, tormentas, viento, posibles heladas y cambios de temperatura. Se respeta el sonido del sistema. El aviso llega en la actualización disponible.")
+                            if (alerts) {
+                                if (!hasWeatherWidget) Text("Añade un widget con previsión para que los avisos se actualicen en segundo plano.")
+                                if (!auto) Text("Para recibir avisos con la app cerrada, permite la ubicación en segundo plano.")
+                                QuietHoursEditor()
+                            }
+                            if (!notificationsAllowed && alerts) Text("Android tiene bloqueadas las notificaciones de Ámbar.")
+                            TextButton(onClick = ::notificationSettings) { Text("Configurar notificaciones en Android") }
+                            HorizontalDivider()
                         }
                         Text("Ámbar calcula el municipio en el móvil. Para obtener la previsión envía a Open-Meteo por HTTPS las coordenadas redondeadas a 0,01° con ubicación precisa o a 0,1° con aproximada.")
                         Text("Open-Meteo ve tu IP y puede conservar registros con esos datos hasta 90 días. Ámbar guarda cifrada solo la última previsión con su zona, sin coordenadas ni historial.")
@@ -139,6 +243,12 @@ class WeatherActivity : ComponentActivity() {
         granted = WeatherRuntime.allowed(this)
         precise = WeatherRuntime.precise(this)
         auto = WeatherRuntime.automatic(this)
+        hasWeatherWidget = opted && granted && WeatherRuntime.needed(this)
+        alerts = WeatherNotices.enabled(this)
+        notificationsAllowed = WeatherNotices.allowed(this)
+        quiet = WeatherNotices.schedule(this)
+        val now = System.currentTimeMillis()
+        preview = if (opted && granted) WeatherRuntime.snapshot(this, now).outlook?.rain(now).orEmpty() else ""
     }
 
     override fun onResume() {
@@ -175,6 +285,7 @@ class WeatherActivity : ComponentActivity() {
                 WeatherRuntime.sync(c, WeatherRuntime.needed(c))
                 val result = WeatherRuntime.refresh(c, visible = { visible })
                 WeatherRuntime.redraw(c)
+                readState()
                 status = if (result.available) "Zona de ${result.place} · ${result.sky}\n${result.tomorrow}" else result.problem
                 if (quick && result.available) finish()
             } finally {

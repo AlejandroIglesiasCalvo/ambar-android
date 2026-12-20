@@ -3,6 +3,7 @@ package dev.ambar.widgets
 enum class Kind(val title: String, val size: String) {
     TODAY("Hoy", "4 × 2"), MONTH("Calendario", "4 × 6 o 5 × 6"),
     CLOCK("Reloj y Dot", "3 × 2"), HOME("Casa", "4 × 6 o 3 × 4"), WEATHER("Tiempo", "4 × 2 o 4 × 1"),
+    CUSTOM("Mis widgets", "Adaptable"),
     LOCK_CLOCK("Bloqueo · Reloj", "4 × 2"), LOCK_AGENDA("Bloqueo · Agenda", "4 × 3")
 }
 data class Style(
@@ -17,6 +18,7 @@ data class Style(
 )
 internal fun Kind.defaultStyle(width: Int = 0, height: Int = 0): Style = when (this) {
     Kind.WEATHER, Kind.CLOCK -> Style(opacity = 72)
+    Kind.CUSTOM -> Style(opacity = 75)
     Kind.HOME -> Style(opacity = 76)
     // The inner 4-column calendar is wider in launcher units than the cover version.
     Kind.MONTH -> if (isInnerMonth(width, height)) Style(opacity = 80) else Style()

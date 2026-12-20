@@ -3,8 +3,10 @@ package dev.ambar.widgets.weather
 import org.json.JSONObject
 import java.net.URL
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import javax.net.ssl.HttpsURLConnection
 import kotlin.math.*
 
@@ -23,7 +25,9 @@ internal class Cell private constructor(val north: Int, val east: Int, private v
 
     fun endpoint() = URL("https://api.open-meteo.com/v1/forecast?latitude=${north / scale}&longitude=${east / scale}" +
         "&current=temperature_2m,relative_humidity_2m,weather_code" +
-        "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=2")
+        "&hourly=weather_code,precipitation_probability,precipitation,wind_gusts_10m,temperature_2m" +
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
+        "&timezone=auto&timeformat=unixtime&forecast_days=2&past_days=1")
 }
 
 data class LocalWeather(
@@ -33,7 +37,8 @@ data class LocalWeather(
     val humidity: Int? = null,
     val tomorrow: String = "",
     val updated: Long = 0,
-    val problem: String = "Activar tiempo local"
+    val problem: String = "Activar tiempo local",
+    val outlook: Outlook? = null
 ) {
     val available get() = degrees != null && place.isNotBlank() && problem.isEmpty()
     override fun toString() = "LocalWeather(available=$available)"
@@ -42,6 +47,7 @@ data class LocalWeather(
     internal fun encode(): JSONObject = JSONObject()
         .put("place", place).put("degrees", degrees).put("sky", sky).put("humidity", humidity)
         .put("tomorrow", tomorrow).put("updated", updated).put("problem", problem)
+        .apply { outlook?.let { put("outlook", it.encode()) } }
 
     companion object {
         internal fun decode(data: JSONObject?, now: Long): LocalWeather {
@@ -51,13 +57,14 @@ data class LocalWeather(
             val weather = LocalWeather(data.optString("place"), data.optDouble("degrees").takeIf { it.isFinite() },
                 data.optString("sky"), data.optInt("humidity", -1).takeIf { it in 0..100 },
                 data.optString("tomorrow"), data.optLong("updated"), "")
-            return if (weather.fresh(now)) weather else LocalWeather(problem = "Previsión caducada")
+            if (!weather.fresh(now)) return LocalWeather(problem = "Previsión caducada")
+            return weather.copy(outlook = data.optJSONObject("outlook")?.let(Outlook::decode))
         }
     }
 }
 
 internal object Forecast {
-    private fun sky(code: Int): String = when (code) {
+    internal fun sky(code: Int): String = when (code) {
         0 -> "Despejado"
         1, 2 -> "Nubes y claros"
         3 -> "Nublado"
@@ -66,19 +73,34 @@ internal object Forecast {
         61, 63, 65, 66, 67 -> "Lluvia"
         71, 73, 75, 77, 85, 86 -> "Nieve"
         80, 81, 82 -> "Chubascos"
-        95, 96, 99 -> "Tormenta"
+        95, 96, 97, 99 -> "Tormenta"
         else -> error("Código meteorológico no reconocido")
+    }
+
+    // Unix instants distinguish the two occurrences of a repeated hour. Keep ISO input for
+    // fixtures and older responses. Only daily boundaries use the API's fixed offset.
+    internal fun instant(value: Any?, zone: ZoneId): Long = when (value) {
+        is Number -> Instant.ofEpochSecond(value.toLong()).toEpochMilli()
+        is String -> LocalDateTime.parse(value).atZone(zone).toInstant().toEpochMilli()
+        else -> error("Falta la hora de la previsión")
     }
 
     fun parse(body: JSONObject, place: String, now: Long): LocalWeather {
         val current = body.getJSONObject("current")
         val zone = ZoneId.of(body.getString("timezone"))
-        val observed = LocalDateTime.parse(current.getString("time")).atZone(zone).toInstant().toEpochMilli()
+        val observed = instant(current.get("time"), zone)
         require(now - observed in -5 * 60_000L..WEATHER_LIMIT)
-        val tomorrow = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1)
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val offset = (body.opt("utc_offset_seconds") as? Number)?.let { ZoneOffset.ofTotalSeconds(it.toInt()) } ?: zone
         val daily = body.getJSONObject("daily")
         val dates = daily.getJSONArray("time")
-        val i = (0 until dates.length()).first { dates.optString(it) == tomorrow.toString() }
+        val days = (0 until dates.length()).associateBy { i ->
+            when (val value = dates.get(i)) {
+                is Number -> Instant.ofEpochSecond(value.toLong()).atZone(offset).toLocalDate()
+                else -> LocalDate.parse(value.toString())
+            }
+        }
+        val i = days.getValue(today.plusDays(1))
         val low = daily.getJSONArray("temperature_2m_min").getDouble(i)
         val high = daily.getJSONArray("temperature_2m_max").getDouble(i)
         val temperature = current.getDouble("temperature_2m")
@@ -86,7 +108,8 @@ internal object Forecast {
         val condition = sky(daily.getJSONArray("weather_code").getInt(i))
         return LocalWeather(place, temperature, sky(current.getInt("weather_code")),
             current.optInt("relative_humidity_2m", -1).takeIf { it in 0..100 },
-            "Mañana · $condition · ${low.roundToInt()}° a ${high.roundToInt()}°", now, "")
+            "Mañana · $condition · ${low.roundToInt()}° a ${high.roundToInt()}°", now, "",
+            Outlook.parse(body, zone, today, days))
     }
 
     fun request(cell: Cell): JSONObject {

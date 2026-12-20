@@ -44,6 +44,10 @@ internal fun bindDayList(
         row.setViewLayoutMargin(R.id.event_title, RemoteViews.MARGIN_LEFT, 13f * sx, COMPLEX_UNIT_PX)
         row.setTextViewText(R.id.event_time, time)
         row.setTextViewText(R.id.event_title, title)
+        if (style.darkInk) {
+            row.setTextColor(R.id.event_time, 0xff334e56.toInt())
+            row.setTextColor(R.id.event_title, 0xff132c36.toInt())
+        }
         val size = if (time.length >= 10) 17.2f else 19.5f
         row.setTextViewTextSize(R.id.event_time, COMPLEX_UNIT_PX, size * unit * style.scale.coerceAtMost(1.05f))
         row.setTextViewTextSize(R.id.event_title, COMPLEX_UNIT_PX, 21f * unit * style.scale)

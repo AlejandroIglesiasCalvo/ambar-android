@@ -1,8 +1,10 @@
 # Ámbar
 
-Siete widgets para Android 12 o posterior, con un diseño que se adapta al espacio disponible. Puedes cambiar el color, la opacidad, la escala y el nivel de detalle de cada widget por separado.
+**Ámbar 3.0.0** incluye ocho widgets y un editor para Android 12 o posterior. En **Mis widgets** puedes combinar la previsión, tus citas, sensores y accesos directos. El diseño se adapta al ancho disponible. Puedes editar cada copia del escritorio o del bloqueo sin quitarla de su sitio.
 
 **Instala la APK firmada desde la sección Releases de este repositorio.** La app se entrega sin cuentas, servidores ni entidades. Puedes usar el reloj, el calendario y Tiempo sin configurar Home Assistant.
+
+Para probar el editor, descarga la [plantilla Mi día](docs/mi-dia.json) y elígela en **Mis widgets → Importar**. La [guía del editor](docs/editor.md) explica cómo adaptarla, compartir un diseño y entregarlo por ADB.
 
 | Widget | Qué puedes hacer |
 | --- | --- |
@@ -11,6 +13,7 @@ Siete widgets para Android 12 o posterior, con un diseño que se adapta al espac
 | Tiempo | Consulta la fecha, la temperatura y la previsión. Abre Dot o pulsa el indicador para actualizar. |
 | Casa | Consulta los sensores que elijas. La vista amplia incluye potencia, energía, baterías e incidencias cuando hay datos disponibles. |
 | Reloj y Dot | Consulta la hora y la fecha, abre las alarmas o accede a ChatGPT. |
+| Mis widgets | Crea una composición desde cero o elige una de la biblioteca. Puedes ajustar el formato compacto y el amplio por separado. |
 | Bloqueo · Reloj | Muestra la hora, la fecha y el tiempo local sobre tu fondo. Puedes ocultar la hora o cambiar el contraste. |
 | Bloqueo · Agenda | Muestra las citas en curso y las que quedan hoy. Añade automáticamente la batería de los accesorios conectados que comparten su nivel. |
 
@@ -22,10 +25,27 @@ Siete widgets para Android 12 o posterior, con un diseño que se adapta al espac
 
 1. Descarga el archivo con extensión `.apk` de la última versión. Si quieres verificarlo, descarga también `SHA256SUMS` y ejecuta `sha256sum --ignore-missing -c SHA256SUMS` en la carpeta de descarga.
 2. Instala y abre Ámbar. Añade un widget desde la app o desde el selector de widgets de Android.
-3. Para mostrar tus citas, concede el permiso de lectura del calendario. Puedes ocultar los títulos en los ajustes de cada widget.
+3. Para mostrar tus citas, concede el permiso de lectura del calendario. Antes de colocar una agenda en el bloqueo, revisa qué títulos y detalles quedarán visibles.
 4. Si necesitas datos de casa o un enlace a Dot, abre **Configurar conexiones**. Rellena solo los campos que vayas a utilizar y pulsa **Guardar**.
 
-Las vistas previas usan ejemplos ficticios. Los widgets del escritorio muestran los datos de tu instalación.
+Las vistas previas usan lecturas y citas de ejemplo. Los widgets colocados muestran los datos de tu instalación.
+
+## Mis widgets
+
+1. Abre **Mis widgets → Crear desde cero** o elige **Plantillas → Usar plantilla**.
+2. Pulsa **Añadir bloque**. Toca cada bloque para ajustar su ancho y su altura relativa. Arrástralo por el asa o usa las flechas para cambiar el orden.
+3. En **Apariencia**, ajusta las columnas, el color, la opacidad y el tamaño del texto. Comprueba el resultado en **Compacto** y **Amplio**. Los cambios en uno de esos formatos lo independizan de **Auto**. Pulsa **Volver a Auto** para que vuelva a seguir el diseño general.
+4. Pulsa **Guardar**. Desde **Guardados**, elige **Añadir al inicio** o abre el menú **Aplicar a un widget** para sustituir un diseño en su posición actual. Si tu lanzador no admite la primera opción, añade **Ámbar → Mis widgets** desde el selector de Android.
+
+**En pantalla** identifica cada copia por su número y tamaño. Elige **Editar diseño** para cambiar solo esa copia. En su menú puedes **Guardar una copia**, **Deshacer último cambio** o **Restaurar diseño original** cuando corresponda. Editar o eliminar un diseño guardado deja intactas las copias que ya están en pantalla.
+
+Los widgets originales conservan sus funciones hasta que les apliques un diseño de bloques. El editor parte de una plantilla equivalente. Si quieres conservar la agenda de bloqueo con sus botones de paginación, ajusta su estilo en **Tus widgets → Configurar**.
+
+## Calendario y Solo punto
+
+Para destacar un cumpleaños sin ocupar espacio en la agenda, abre **Calendario → Cumpleaños · Solo punto** y marca la entrada. Si falta en **Sugerencias**, prueba **Todo el día**. Se admiten eventos de un día completo. Comprueba si la elección afecta a una **Serie anual** o a **Solo esta fecha**.
+
+La marca se comparte entre los widgets. Conserva un punto en la vista mensual con detalles y oculta la cita en los recuentos, la agenda, Hoy y el bloqueo. Los recordatorios del calendario siguen activos. Desmarca la entrada o pulsa **Volver a mostrar todos** para recuperarla.
 
 ## Pantalla de bloqueo
 
@@ -42,7 +62,7 @@ Para ver las baterías, abre **Ámbar → Batería de accesorios** y pulsa **Per
 
 Ámbar consulta el servicio estándar de batería de Bluetooth LE solo en [conexiones ya activas](https://developer.android.com/reference/android/bluetooth/BluetoothManager#getConnectedDevices(int)). También aprovecha los [avisos de batería de Android](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/heads/main/android/app/src/com/android/bluetooth/btservice/RemoteDevices.java) cuando el sistema los entrega. En Android 17 comprueba las [conexiones clásicas y LE](https://developer.android.com/reference/android/bluetooth/BluetoothDevice#isConnected(int)) y usa una [lectura oportunista](https://developer.android.com/reference/android/bluetooth/BluetoothGattConnectionSettings.Builder#setOpportunisticEnabled(boolean)). En versiones anteriores comprueba la conexión mediante GATT. Algunos accesorios comunican la batería solo a su propia aplicación. En otros casos, el primer nivel llega cuando cambia la carga o al volver a conectar el accesorio.
 
-El acceso se limita a agendas con **Mostrar detalles** activo. Ámbar escucha los cambios de conexión y aprovecha la tarea local del calendario cada 30 minutos. Android puede aplazarla. Descarta los valores que superan una hora en el siguiente redibujado. No busca dispositivos cercanos, ni mantiene una lista de emparejamientos, ni envía lecturas a un servidor. Las lecturas y los identificadores se mantienen en memoria. Para desactivarlo, retira **Dispositivos cercanos** en los permisos de la app o desactiva **Mostrar detalles** en cada agenda.
+También puedes añadir el bloque **Baterías** a un diseño. Solo se muestra con los detalles activos y lecturas disponibles. Ámbar escucha los cambios de conexión y aprovecha la tarea local del calendario cada 30 minutos. Android puede aplazarla. Descarta los valores que superan una hora en el siguiente redibujado. Las lecturas y los identificadores se mantienen en memoria. Para desactivar la función en toda la app, retira **Dispositivos cercanos** en los permisos de Android.
 
 ## Tiempo local
 
@@ -58,7 +78,13 @@ Tiempo, el reloj de bloqueo y la cabecera de Casa comparten la previsión de la 
 
 **Nombre de la zona.** El teléfono identifica el municipio con un índice local de límites de España. En otras zonas busca una población cercana. El resultado depende de la señal y puede variar cerca de un límite municipal. La consulta meteorológica recibe únicamente la posición redondeada. Ámbar cifra la última previsión con su zona y hora. No guarda las coordenadas del móvil, el historial de ubicaciones ni las URL de las consultas.
 
-**Actualización y consumo.** Ámbar pide una lectura puntual a Android. En modo preciso puede recurrir al GPS si las otras fuentes no bastan. Detiene la búsqueda cuando obtiene una lectura útil o vence el plazo. Con permiso en segundo plano y un widget de Tiempo, un reloj de bloqueo o Casa vinculada, WorkManager programa una sola actualización meteorológica cada 30 minutos. Android puede aplazarla por reposo o ahorro de batería. La app descarta posiciones de más de 10 minutos y lecturas con incertidumbre superior a 20 km. Si falta señal, permiso o red, indica el problema. No muestra la previsión de casa como sustituta. A los 45 minutos solicita retirar la previsión caducada. Si Android retrasa el redibujado, el escritorio puede conservar la imagen anterior hasta la siguiente actualización.
+**Actualización y consumo.** Ámbar pide una lectura puntual a Android. En modo preciso puede recurrir al GPS si las otras fuentes no bastan. Detiene la búsqueda cuando obtiene una lectura útil o vence el plazo. Con permiso en segundo plano y un widget que use la previsión, WorkManager programa una sola actualización meteorológica cada 30 minutos. Android puede aplazarla por reposo o ahorro de batería. La app descarta posiciones de más de 10 minutos y lecturas con incertidumbre superior a 20 km. Si falta señal, permiso o red, indica el problema. No muestra la previsión de casa como sustituta. A los 45 minutos solicita retirar la previsión caducada. Si Android retrasa el redibujado, el escritorio puede conservar la imagen anterior hasta la siguiente actualización.
+
+### Avisos del tiempo
+
+En **Configurar Tiempo**, activa **Avisos del tiempo** y concede el permiso de notificaciones si Android lo solicita. Ámbar aprovecha la misma consulta meteorológica para avisarte de lluvia, tormentas, viento, posibles heladas y cambios de temperatura. Los avisos son opcionales y respetan los ajustes de sonido de Android.
+
+Activa **Silenciar durante el descanso** para elegir un intervalo diario en la hora local del teléfono. Si activas **Resumen al terminar el descanso**, recibirás como máximo un resumen al día con la primera previsión reciente tras ese intervalo. Para recibir avisos con la app cerrada, mantén en pantalla un widget con previsión y permite la ubicación en segundo plano. Los avisos dependen del siguiente refresco disponible.
 
 ## Conexiones opcionales
 
@@ -66,11 +92,13 @@ Tiempo, el reloj de bloqueo y la cabecera de Casa comparten la previsión de la 
 
 Introduce el origen HTTPS de tu servidor, con puerto si lo necesitas. Omite las rutas, los parámetros y las credenciales. Para abrir una vista concreta, añade su ruta en **Ruta del panel**. Ámbar intenta abrir la aplicación Companion y, si no está disponible, utiliza el navegador.
 
-Añade al menos una entidad con el formato `dominio.identificador`. Si quieres ver más lecturas, despliega los grupos de energía, dispositivos e incidencias. Los campos de atributo permiten leer varios valores de una misma entidad.
+Para vincular tu cuenta basta con la URL del servidor. Los campos de energía, dispositivos e incidencias son opcionales. Rellénalos para el panel clásico de Casa o para los bloques **Potencia** y **Consumo de hoy**.
 
 Pulsa **Guardar** y después **Vincular**. Autoriza el acceso desde tu servidor en el navegador. Ámbar mantiene su propia sesión, independiente de Companion. Para cambiar el servidor, cierra la sesión de Ámbar antes de editar las conexiones.
 
-Casa actualiza los sensores cada 30 minutos cuando hay una sesión vinculada, al menos una entidad y un widget de Casa. Esta tarea es independiente de Tiempo. Al actualizar desde la versión 1.5.0, se ignoran los dos antiguos campos meteorológicos. Si eran tus únicas entidades, añade un sensor para usar Casa o cierra la sesión. Android puede aplazarla por ahorro de batería, reposo o falta de red. También puedes actualizar manualmente.
+En **Mis widgets**, añade **Sensor**, **Indicador** o **Gráfica · 24 h** y pulsa **Elegir sensor**. Busca por nombre o escribe el identificador de la entidad. La gráfica requiere un sensor numérico con historial. Los bloques de un mismo sensor comparten consultas. Ámbar programa el refresco de Casa cada 30 minutos cuando hay widgets con lecturas y una sesión vinculada. Android puede aplazarlo por ahorro de batería, reposo o falta de red.
+
+Para enviar una orden, añade **Botón de casa → Configurar acción** y elige su destino. **Pedir confirmación** está activo inicialmente en cada botón. Si lo desactivas, un toque con el teléfono desbloqueado puede ejecutar la orden. **Abrir Casa** solo abre el panel. Consulta [qué acciones admite el editor y cómo comprobar el resultado](docs/editor.md#sensores-y-controles).
 
 ### Dot
 
@@ -78,7 +106,8 @@ El acceso directo requiere la app de ChatGPT. Puedes guardar un enlace HTTPS con
 
 ## Privacidad
 
-- Los 21 campos de conexión empiezan vacíos. Los valores se guardan en el dispositivo y se cifran con claves de Android Keystore. La aplicación excluye esos datos de la copia de seguridad y de la transferencia entre dispositivos.
+- Los campos de conexión empiezan vacíos. Las conexiones, los diseños de la biblioteca, las marcas de Solo punto y las lecturas de sensores se guardan cifrados con claves de Android Keystore. La aplicación excluye esos datos de la copia de seguridad y de la transferencia entre dispositivos.
+- **Exportar plantilla** conserva los bloques y su aspecto. Sustituye el nombre por uno genérico y omite los textos libres, las lecturas y los vínculos locales. Comprueba el archivo antes de compartirlo.
 - Ámbar lee el calendario de Android con tu permiso. No modifica las citas ni las envía a Home Assistant. Ten en cuenta que el lanzador muestra el contenido de los widgets en el escritorio.
 - La vinculación de Home Assistant usa OAuth con PKCE. Durante ese proceso se abre temporalmente un puerto local en `127.0.0.1` para recibir la respuesta del navegador.
 - Para eliminar la configuración, cierra la sesión, pulsa **Configurar conexiones**, selecciona **Borrar campos** y guarda los cambios.

@@ -16,7 +16,9 @@ data class Appointment(
     val title: String,
     val color: Int,
     val calendarId: Long = 0,
-    val place: String = ""
+    val place: String = "",
+    /** A local display preference. The original calendar entry and its reminders stay intact. */
+    val dotOnly: Boolean = false
 ) {
     /** CalendarContract stores all-day events as UTC intervals with an exclusive end. */
     internal fun allDayRange(): String? {

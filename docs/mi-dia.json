@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "name": "Mi día · dos citas",
+  "base": {
+    "accent": "#F2BB72",
+    "opacity": 75,
+    "columns": 0,
+    "blocks": [
+      { "part": "DATE" },
+      { "part": "WEATHER" },
+      { "part": "AGENDA", "span": 2, "weight": 2, "count": 2 },
+      { "part": "ENERGY" },
+      { "part": "DOT" }
+    ]
+  },
+  "wide": {
+    "accent": "#F2BB72",
+    "opacity": 75,
+    "columns": 2,
+    "blocks": [
+      { "part": "DATE" },
+      { "part": "WEATHER" },
+      { "part": "AGENDA", "weight": 2, "count": 2 },
+      { "part": "FORECAST" },
+      { "part": "ENERGY" },
+      { "part": "DOT" }
+    ]
+  }
+}

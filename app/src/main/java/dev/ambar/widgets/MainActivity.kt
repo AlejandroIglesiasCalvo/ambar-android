@@ -89,7 +89,14 @@ class MainActivity : ComponentActivity() {
     private fun resultIntent() = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, configureId)
     private fun act(action: UiAction) {
         when (action) {
-            is UiAction.Edit -> vm.edit(action.instance)
+            is UiAction.Edit -> {
+                if (action.instance.kind == Kind.CUSTOM) {
+                    startActivity(Intent(this, dev.ambar.widgets.studio.StudioActivity::class.java)
+                        .putExtra("widget", action.instance.id))
+                    return
+                }
+                vm.edit(action.instance)
+            }
             is UiAction.Save -> {
                 if (action.instance.id != vm.state.editing?.id) return
                 Store.save(this, action.instance)
@@ -165,21 +172,26 @@ class Dashboard(private val app: Application) : AndroidViewModel(app) {
         private set
     fun update() {
         val linked = HomeClient.linked(app)
+        val connections = Connections.read(app)
         val last = if (linked) HomeClient.snapshot(app) else null
         state = state.copy(instances = Store.widgets(app), calendar = Agenda.allowed(app), linked = linked,
-            connections = Connections.read(app),
+            connections = connections,
             pinSupported = AppWidgetManager.getInstance(app).isRequestPinAppWidgetSupported,
             homeStatus = when {
                 last == null -> "Sin vincular"
+                !connections.hasEntities -> "Vinculada · elige sensores en Mis widgets"
                 last.updated == 0L -> "Pendiente de la primera lectura"
                 else -> freshness(app, last)
             })
     }
     fun tell(message: String?) { state = state.copy(message = message) }
     fun edit(item: Instance?) { state = state.copy(editing = item, message = null) }
-    fun refreshWidgets(target: Int? = null) {
+    private fun hasHomeWidgets() = Store.widgets(app).any { dev.ambar.widgets.studio.StudioRuntime.home(app, it) }
+
+    fun refreshWidgets(target: Int? = null, refreshHome: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             Tasks.sync(app)
+            if (refreshHome && HomeClient.linked(app) && hasHomeWidgets()) Tasks.requestHome(app, true)
             Tasks.redraw(app) { target == null || it.id == target }
         }
     }
@@ -200,7 +212,14 @@ class Dashboard(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) {
                 if (HomeClient.linked(app)) false else {
-                    if (Connections.read(app) != candidate) HomeVault.clear(app, removeKey = true)
+                    val previous = Connections.read(app)
+                    if (previous != candidate) {
+                        HomeVault.clear(app, removeKey = true)
+                        if (previous["HA_URL"] != candidate["HA_URL"]) {
+                            dev.ambar.widgets.studio.StudioHome.clear(app)
+                            dev.ambar.widgets.studio.StudioStore.clearBindings(app)
+                        }
+                    }
                     Connections.persist(app, candidate)
                 }
             }
@@ -236,6 +255,8 @@ class Dashboard(private val app: Application) : AndroidViewModel(app) {
                                 val accepted = LocalLogin.link(app, requireNotNull(openBrowser))
                                 if (!accepted) {
                                     "No se completó el acceso. Pulsa Vincular Home Assistant para iniciar otro intento."
+                                } else if (!state.connections.hasEntities) {
+                                    "Casa vinculada. Elige sensores en Mis widgets."
                                 } else {
                                     state = state.copy(linking = false, message = "Leyendo los datos de Casa…")
                                     if (withContext(Dispatchers.IO) { HomeClient.refresh(app) }) {
@@ -251,8 +272,14 @@ class Dashboard(private val app: Application) : AndroidViewModel(app) {
                         withContext(Dispatchers.IO) { HomeClient.logout(app) }
                         "Se ha cerrado la sesión de Casa"
                     }
-                    else -> if (withContext(Dispatchers.IO) { HomeClient.refresh(app) }) "Casa actualizada"
-                        else "No se ha podido actualizar Casa. Comprueba la conexión."
+                    else -> when {
+                        !state.connections.hasEntities -> {
+                            if (withContext(Dispatchers.IO) { hasHomeWidgets() }) "Actualización solicitada para tus widgets de Casa."
+                            else "Casa vinculada. Elige sensores en Mis widgets."
+                        }
+                        withContext(Dispatchers.IO) { HomeClient.refresh(app) } -> "Casa actualizada"
+                        else -> "No se ha podido actualizar Casa. Comprueba la conexión."
+                    }
                 }
             } catch (e: CancellationException) {
                 state = state.copy(busy = false, linking = false, message = "Vinculación cancelada.")
@@ -261,7 +288,7 @@ class Dashboard(private val app: Application) : AndroidViewModel(app) {
             } catch (_: Exception) { "No se pudo completar la conexión con Home Assistant." }
             state = state.copy(busy = false, linking = false, message = message)
             update()
-            refreshWidgets()
+            refreshWidgets(refreshHome = action == UiAction.Login || action == UiAction.Refresh)
         }
     }
 }

@@ -1,5 +1,6 @@
 package dev.ambar.widgets
 
+import dev.ambar.widgets.studio.StudioRuntime
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -35,7 +36,7 @@ internal object LockTasks {
     private val lock = Mutex()
 
     fun needsAccessories(c: Context, items: List<Instance>) =
-        items.any { it.kind == Kind.LOCK_AGENDA && it.style.details } && Accessories.enabled(c)
+        items.any { StudioRuntime.batteries(c, it) } && Accessories.enabled(c)
 
     fun sync(c: Context, items: List<Instance>) {
         if (items.none { it.kind.isLock }) {
@@ -57,7 +58,7 @@ internal object LockTasks {
     /** Coalesce simultaneous profile broadcasts. No scanning, service or extra periodic wake-up. */
     fun accessoriesChanged(c: Context) {
         val app = c.applicationContext
-        if (Store.widgets(app).none { it.kind == Kind.LOCK_AGENDA && it.style.details }) return
+        if (Store.widgets(app).none { StudioRuntime.batteries(app, it) }) return
         WorkManager.getInstance(app).enqueueUniqueWork(BATTERIES, ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<LockBatteryWorker>()
                 .setInitialDelay(1, java.util.concurrent.TimeUnit.SECONDS).build())
@@ -105,6 +106,12 @@ internal object LockTasks {
                 val day = if (item.kind == Kind.LOCK_AGENDA) LockAgenda.build(model.dayAppointments(), now, zone) else null
                 if (day != null) next = minOf(next, day.nextChange)
                 val devices = if (day != null && item.style.details) Accessories.snapshot(c) else emptyList()
+                val design = StudioRuntime.design(c, item)
+                if (design != null) {
+                    manager.updateAppWidget(item.id, StudioRuntime.views(c, item,
+                        manager.getAppWidgetOptions(item.id), design, model))
+                    continue
+                }
                 val variants = sizes(item.kind, manager.getAppWidgetOptions(item.id)).associateWith { dim ->
                     LockViews.render(c, model, dim.width, dim.height, now, day, devices, page)
                 }
@@ -140,10 +147,10 @@ class LockBatteryWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c,
     override suspend fun doWork(): Result {
         val c = applicationContext
         Tasks.sync(c)
-        Tasks.redraw(c) { it.kind == Kind.LOCK_AGENDA }
+        Tasks.redraw(c) { StudioRuntime.batteries(c, it) }
         if (LockTasks.needsAccessories(c, Store.widgets(c))) {
             LockTasks.pollAccessories(c)
-            Tasks.redraw(c) { it.kind == Kind.LOCK_AGENDA }
+            Tasks.redraw(c) { StudioRuntime.batteries(c, it) }
         }
         return Result.success()
     }

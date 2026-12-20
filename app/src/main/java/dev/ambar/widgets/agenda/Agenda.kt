@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteException
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Attendees
 import android.provider.CalendarContract.Calendars
@@ -44,6 +45,23 @@ object Agenda {
         through: LocalDate,
         includeFinishedToday: Boolean = false,
         includePlace: Boolean = false
+    ): Map<LocalDate, List<Appointment>> =
+        query(context, from, through, includeFinishedToday, includePlace, null)
+
+    /** Restrict the longer picker query to visible all-day events in the next twelve months. */
+    internal fun birthdayChoices(context: Context, today: LocalDate = LocalDate.now()): List<BirthdayChoice> {
+        val choices = mutableListOf<BirthdayChoice>()
+        query(context, today, today.plusYears(1).minusDays(1), true, false, choices)
+        return choices.distinctBy { it.key.token }.sortedBy { it.day }
+    }
+
+    private fun query(
+        context: Context,
+        from: LocalDate,
+        through: LocalDate,
+        includeFinishedToday: Boolean,
+        includePlace: Boolean,
+        choices: MutableList<BirthdayChoice>?
     ): Map<LocalDate, List<Appointment>> {
         if (from.isAfter(through) || !allowed(context)) return emptyMap()
 
@@ -62,8 +80,11 @@ object Agenda {
 
         return try {
             val resolver = context.contentResolver
-            val calendarColors = visibleCalendars(context)
+            val labels = if (choices != null) mutableMapOf<Long, String>() else null
+            val calendarColors = visibleCalendars(context, labels)
             if (calendarColors.isEmpty()) return emptyMap()
+            val selected = if (choices != null) emptySet() else BirthdaySelection.read(context).orEmpty()
+            val needIdentity = choices != null || selected.isNotEmpty()
 
             val calendarIds = calendarColors.keys.toList()
             val selection = buildString {
@@ -71,6 +92,7 @@ object Agenda {
                 append(calendarIds.joinToString(",") { "?" })
                 append(") AND COALESCE(${Instances.STATUS}, 0) != ?")
                 append(" AND COALESCE(${Instances.SELF_ATTENDEE_STATUS}, 0) != ?")
+                if (choices != null) append(" AND ${Instances.ALL_DAY} = 1")
             }
             val selectionArgs = calendarIds.map { it.toString() } + listOf(
                 Events.STATUS_CANCELED.toString(),
@@ -82,13 +104,24 @@ object Agenda {
             }.build()
 
             val grouped = LinkedHashMap<LocalDate, MutableList<Appointment>>()
-            resolver.query(
-                uri,
-                if (includePlace) eventProjection + Events.EVENT_LOCATION else eventProjection,
-                selection,
-                selectionArgs.toTypedArray(),
+            val columns = if (includePlace) eventProjection + Events.EVENT_LOCATION else eventProjection
+            fun fetch(fields: Array<String>) = resolver.query(
+                uri, fields, selection, selectionArgs.toTypedArray(),
                 "${Instances.BEGIN} ASC, ${Instances.END} ASC, ${Instances.EVENT_ID} ASC"
-            )?.use { cursor ->
+            )
+            // Some OEM calendars expose only the basic projection. Keep those rows visible
+            // and allow choosing an individual occurrence without assuming a series.
+            fun withSeries(includeUid: Boolean) = try {
+                val series = columns + arrayOf(Events.RRULE, Events.ORIGINAL_ID)
+                fetch(if (includeUid) series + Events.UID_2445 else series)
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: SQLiteException) {
+                null
+            }
+            val result = if (needIdentity) withSeries(true) ?: withSeries(false) ?: fetch(columns)
+                else fetch(columns)
+            result?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(Instances.EVENT_ID)
                 val beginColumn = cursor.getColumnIndexOrThrow(Instances.BEGIN)
                 val endColumn = cursor.getColumnIndexOrThrow(Instances.END)
@@ -97,6 +130,7 @@ object Agenda {
                 val eventColorColumn = cursor.getColumnIndexOrThrow(Instances.EVENT_COLOR)
                 val calendarColumn = cursor.getColumnIndexOrThrow(Events.CALENDAR_ID)
                 val placeColumn = if (includePlace) cursor.getColumnIndex(Events.EVENT_LOCATION) else -1
+                val identity = if (needIdentity) BirthdayIdentity(resolver, cursor) else null
 
                 while (cursor.moveToNext()) {
                     val startMillis = cursor.getLong(beginColumn)
@@ -107,7 +141,7 @@ object Agenda {
                     } else {
                         cursor.getInt(eventColorColumn)
                     }
-                    val appointment = Appointment(
+                    val entry = Appointment(
                         id = cursor.getLong(idColumn),
                         start = startMillis,
                         end = endMillis,
@@ -117,6 +151,15 @@ object Agenda {
                         calendarId = calendarId,
                         place = if (placeColumn < 0) "" else cursor.getString(placeColumn).orEmpty()
                     )
+                    val key = identity?.key(entry)
+                    if (choices != null) {
+                        val day = BirthdayRules.day(entry) ?: continue
+                        if (key != null && day in from..through) {
+                            choices.add(BirthdayChoice(key, day, entry, labels?.get(calendarId).orEmpty()))
+                        }
+                        continue
+                    }
+                    val appointment = if (key != null && key.token in selected) entry.copy(dotOnly = true) else entry
 
                     AgendaLogic.datesCovered(
                         startMillis = startMillis,
@@ -135,6 +178,7 @@ object Agenda {
                 AgendaLogic.sortForDate(appointments, date, today, now, includeFinishedToday)
             }
         } catch (_: SecurityException) {
+            choices?.clear()
             emptyMap()
         }
     }
@@ -172,19 +216,22 @@ object Agenda {
         return preferredCalendarIntent(context, intent)
     }
 
-    private fun visibleCalendars(context: Context): Map<Long, Int?> {
+    private fun visibleCalendars(context: Context, labels: MutableMap<Long, String>?): Map<Long, Int?> {
         val colors = LinkedHashMap<Long, Int?>()
+        val fields = arrayOf(Calendars._ID, Calendars.CALENDAR_COLOR)
         context.contentResolver.query(
             Calendars.CONTENT_URI,
-            arrayOf(Calendars._ID, Calendars.CALENDAR_COLOR),
+            if (labels == null) fields else fields + Calendars.CALENDAR_DISPLAY_NAME,
             "${Calendars.VISIBLE} = ?",
             arrayOf("1"),
             "${Calendars._ID} ASC"
         )?.use { cursor ->
             val idColumn = cursor.getColumnIndexOrThrow(Calendars._ID)
             val colorColumn = cursor.getColumnIndex(Calendars.CALENDAR_COLOR)
+            val nameColumn = if (labels != null) cursor.getColumnIndex(Calendars.CALENDAR_DISPLAY_NAME) else -1
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idColumn)
+                if (nameColumn >= 0) labels?.put(id, cursor.getString(nameColumn).orEmpty())
                 colors[id] = if (colorColumn >= 0 && !cursor.isNull(colorColumn)) {
                     cursor.getInt(colorColumn)
                 } else {

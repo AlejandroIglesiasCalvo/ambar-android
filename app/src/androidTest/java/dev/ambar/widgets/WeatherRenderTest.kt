@@ -85,6 +85,37 @@ class WeatherRenderTest {
         picture(Kind.WEATHER, 313, 67, name, data), picture(Kind.HOME, 211, 294, name, data)
     )
 
+    @Test fun rainLineOnBothLayoutsExpiresWithTheForecast() {
+        disposable("rain")
+        val now = System.currentTimeMillis()
+        val body = reply(true)
+        val start = now / 3_600_000L * 3600
+        body.put("hourly", JSONObject()
+            .put("time", org.json.JSONArray(List(6) { start + it * 3600 }))
+            .put("weather_code", org.json.JSONArray("[0,0,97,0,0,0]"))
+            .put("precipitation_probability", org.json.JSONArray("[0,0,98,0,0,0]"))
+            .put("precipitation", org.json.JSONArray("[0,0,2,0,0,0]")))
+        val data = Forecast.parse(body, "Lugar de prueba", now)
+        checkNotNull(data.outlook)
+        runBlocking {
+            WeatherRuntime.consent(c, true)
+            try {
+                assertTrue(WeatherVault.save(c, data.encode()))
+                render("rain", data).forEach {
+                    assertTrue(it.labels.joinToString().contains("Tormenta"))
+                    it.bitmap.recycle()
+                }
+                assertTrue(WeatherVault.save(c, data.copy(updated = now - WEATHER_LIMIT).encode()))
+                val stale = WeatherRuntime.snapshot(c)
+                assertFalse(stale.available)
+                render("rain-expired", stale).forEach {
+                    assertFalse(it.labels.joinToString().contains("Tormenta"))
+                    it.bitmap.recycle()
+                }
+            } finally { WeatherRuntime.consent(c, false) }
+        }
+    }
+
     @Test fun noAccessCannotReadLocationOrDisplayHouseAsLocal() {
         disposable("denied")
         runBlocking {

@@ -21,6 +21,7 @@ internal fun monthMarkers(
     val series = mutableMapOf<DutyKey, MutableMap<LocalDate, MutableList<Appointment>>>()
     for ((date, items) in byDay) {
         for (event in items) {
+            if (event.dotOnly) continue
             val title = event.title.trim().lowercase(Locale.ROOT).replace(spaces, " ")
             if (!dutyWord.containsMatchIn(title)) continue
             val range = AgendaLogic.occupiedRange(event.start, event.end, event.allDay, zone) ?: continue

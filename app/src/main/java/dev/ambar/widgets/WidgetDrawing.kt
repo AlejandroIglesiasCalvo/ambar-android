@@ -1,5 +1,7 @@
 package dev.ambar.widgets
 
+import dev.ambar.widgets.studio.StudioRuntime
+import dev.ambar.widgets.studio.StudioDrawing
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -25,6 +27,7 @@ import dev.ambar.widgets.agenda.CalendarBand
 import dev.ambar.widgets.agenda.calendarBands
 import dev.ambar.widgets.agenda.Appointment
 import dev.ambar.widgets.agenda.monthMarkers
+import dev.ambar.widgets.agenda.monthlyDots
 import dev.ambar.widgets.home.HomeSnapshot
 import java.time.Instant
 import java.time.LocalDate
@@ -51,6 +54,7 @@ internal fun freshness(context: Context, data: HomeSnapshot): String {
 
 internal object WidgetDrawing {
     private val dimensions = mapOf(
+        Kind.CUSTOM to (313f to 166f),
         Kind.TODAY to (313f to 166f), Kind.MONTH to (371f to 451f), Kind.CLOCK to (211f to 137f),
         Kind.HOME to (211f to 294f), Kind.WEATHER to (313f to 166f),
         Kind.LOCK_CLOCK to (328f to 117f), Kind.LOCK_AGENDA to (328f to 190f)
@@ -65,7 +69,10 @@ internal object WidgetDrawing {
         val density = context.resources.displayMetrics.density
         val width = ((widthDp.takeIf { it.isFinite() && it >= 60 } ?: w) * density).roundToInt()
         val height = ((heightDp.takeIf { it.isFinite() && it >= 48 } ?: h) * density).roundToInt()
+        val design = if (data.preview && kind != Kind.CUSTOM) null else StudioRuntime.design(context, data.instance)
+        if (design != null) return StudioDrawing.render(context, design, data, width / density, height / density)
         val (rw, rh) = when (kind) {
+            Kind.CUSTOM -> error("Falta la plantilla")
             Kind.TODAY -> 497f to 228f
             Kind.WEATHER -> 497f to if (height < width * .28f) 104f else 166f
             Kind.MONTH -> 518f to 624f
@@ -123,6 +130,7 @@ private class Panel(
         rv.setViewVisibility(R.id.clockline, View.GONE)
         rv.setViewVisibility(R.id.day_list, View.GONE)
         when (item.kind) {
+            Kind.CUSTOM -> error("Use StudioDrawing")
             Kind.LOCK_CLOCK, Kind.LOCK_AGENDA -> error("Use LockViews")
             Kind.TODAY -> today()
             Kind.MONTH -> month()
@@ -305,12 +313,17 @@ private class Panel(
         val color = when { active -> dark; today -> accent; !week && d.month != date.month -> faded; else -> ink }
         center(d.dayOfMonth.toString(),cx,cy,if (small) 20f else 22f,color,if(active) 720 else 520,32f)
         if (style.details) {
-            val dots = events.filterNot { e -> bands.any { it.appointment == e } }.take(3)
+            val single = events.filterNot { e -> bands.any { it.appointment == e } }
+            val dots = if (week) single.filterNot { it.dotOnly }.take(3) else monthlyDots(single)
             dots.forEachIndexed { index, event ->
-                circle(cx + (index - (dots.size - 1) * .5f) * 8, dotsY, 2.65f, markerColor(event.color))
+                val color = markerColor(event.color)
+                circle(cx + (index - (dots.size - 1) * .5f) * 8, dotsY,
+                    if (event.dotOnly) 2.3f else 2.65f,
+                    if (event.dotOnly) ColorUtils.setAlphaComponent(color, 175) else color)
             }
         }
-        val count = if (model.granted) ", " + events.size + (if (events.size == 1) " cita" else " citas") else ""
+        val visibleCount = events.count { !it.dotOnly }
+        val count = if (model.granted) ", " + visibleCount + (if (visibleCount == 1) " cita" else " citas") else ""
         val daily = bands.count { it.appointment !in model.events[d].orEmpty() }
         val duration = (if (daily > 0) ", guardias consecutivas" else "") + when (bands.size - daily) {
             0 -> ""
@@ -619,8 +632,10 @@ private class Panel(
         if (it.available && !it.fresh(System.currentTimeMillis()))
             dev.ambar.widgets.weather.LocalWeather(problem = "Previsión caducada") else it
     }
+    private val rainLine by lazy { local.outlook?.rain(System.currentTimeMillis()).orEmpty() }
     private val weatherLabel get() = with(local) {
-        if (available) "Zona de $place, ${number(degrees)} grados. $sky. $tomorrow"
+        if (available) listOf("Zona de $place, ${number(degrees)} grados", sky, rainLine, tomorrow)
+            .filter { it.isNotBlank() }.joinToString(". ")
         else "Tiempo no disponible. $problem"
     }
 
@@ -631,7 +646,7 @@ private class Panel(
         val quick = WeatherActivity.intent(c, refresh = true)
         val sky = if (data.available) data.sky else "Sin previsión"
         val place = if (data.available) data.place else data.problem
-        val forecast = if (data.available) data.tomorrow else "Toca para configurar Tiempo"
+        val forecast = if (data.available) rainLine.ifBlank { data.tomorrow } else "Toca para configurar Tiempo"
         val temp = if (data.available) "${number(data.degrees)}°" else "—"
         val humidity = data.humidity?.let { " · $it %" }.orEmpty()
         if (expanded) {
@@ -669,11 +684,13 @@ private class Panel(
 
         if (h < 120f) {
             dot(374f, 28f, 105f, 48f, 10f)
-            text(label, 158f, 35f, 21f, ink, 640, 205f, shrink = true)
+            val hasRain = rainLine.isNotBlank()
+            text(label, 158f, if (hasRain) 23f else 35f, 21f, ink, 640, 205f, shrink = true)
             touch(150f, 0f, 210f, 53f, "Abrir calendario, $label", Agenda.open(c, today))
             glyph(weatherGlyph(data.sky), 44f, 51f, 41f)
             text(temp, 73f, 51f, 38f, ink, 620, 73f, shrink = true)
-            text(place, 158f, 69f, 19f, if (data.available) ink else accent, 510, 146f, shrink = true)
+            text(place, 158f, if (hasRain) 51f else 69f, 19f, if (data.available) ink else accent, 510, 146f, shrink = true)
+            if (hasRain) text(rainLine, 158f, 78f, 17.5f, accent, 540, 162f, shrink = true)
             touch(0f, 5f, 149f, 94f, weatherLabel, open)
             touch(150f, 54f, 150f, 50f, weatherLabel, open)
             circle(334f, 71f, 5f, stateColor)
@@ -691,7 +708,9 @@ private class Panel(
         text(temp, 94f, 108f, 51f, ink, 615, 104f, shrink = true)
         val details = style.details && data.available
         text(place, 207f, if (details) 80f else 95f, 20.5f, accent, 615, 266f, shrink = true)
-        text(if (data.available) data.sky else "Toca para configurar", 207f, if (details) 108f else 125f,
+        val condition = if (details && rainLine.isNotBlank()) "${data.sky} · $rainLine"
+            else rainLine.ifBlank { data.sky }
+        text(if (data.available) condition else "Toca para configurar", 207f, if (details) 108f else 125f,
             20f, ink, 560, 266f, shrink = true)
         if (details) text(data.tomorrow, 207f, 136f, 17.8f, 0xffe6e3df.toInt(), 490, 266f, shrink = true)
         touch(4f, 74f, 198f, 88f, weatherLabel, open)

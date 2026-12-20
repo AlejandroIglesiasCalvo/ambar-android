@@ -1,5 +1,7 @@
 package dev.ambar.widgets
 
+import dev.ambar.widgets.studio.StudioRuntime
+import dev.ambar.widgets.studio.StudioHome
 import android.appwidget.AppWidgetManager
 import dev.ambar.widgets.weather.WeatherRuntime
 import android.appwidget.AppWidgetProvider
@@ -65,15 +67,16 @@ class AmbarWidget(private val kind: Kind) : GlanceAppWidget() {
             var last: Long? = null
             updates.collect { revision ->
                 if (revision != last) {
-                    emit(if (last == null && revision == 0L) initial else data())
+                    emit((if (last == null && revision == 0L) initial else data()) to revision)
                     last = revision
                 }
             }
         }.flowOn(Dispatchers.IO)
         provideContent {
-            val model by cards.collectAsState(initial)
+            val frame by cards.collectAsState(initial to 0L)
+            val model = frame.first
             val size = LocalSize.current
-            val remote = remember(model, size) {
+            val remote = remember(frame, size) {
                 WidgetDrawing.render(context, model, size.width.value, size.height.value)
             }
             AndroidRemoteViews(remote, GlanceModifier.fillMaxSize())
@@ -89,6 +92,12 @@ abstract class AmbarReceiver(val kind: Kind) : GlanceAppWidgetReceiver() {
         if (kind.isHome && HomeClient.linked(context) && HomeClient.snapshot(context).stale) {
             Tasks.requestHome(context)
         }
+    }
+    override fun onAppWidgetOptionsChanged(
+        context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        StudioRuntime.resized(context, appWidgetId)
     }
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
@@ -108,6 +117,7 @@ class TodayReceiver : AmbarReceiver(Kind.TODAY)
  * Keep the same component and IDs, but publish the entire monthly panel directly.
  */
 class MonthReceiver : DirectReceiver()
+class CustomReceiver : DirectReceiver()
 class LockClockReceiver : DirectReceiver()
 class LockAgendaReceiver : DirectReceiver()
 
@@ -122,6 +132,7 @@ abstract class DirectReceiver : AppWidgetProvider() {
     override fun onAppWidgetOptionsChanged(
         context: Context, manager: AppWidgetManager, id: Int, options: Bundle
     ) {
+        StudioRuntime.resized(context, id)
         runShort { Tasks.redraw(context.applicationContext) { it.id == id } }
     }
     override fun onDeleted(context: Context, ids: IntArray) {
@@ -148,18 +159,17 @@ object Tasks {
         val widgets = Store.widgets(c).filterNot { it.id in exclude }
         val work = WorkManager.getInstance(c)
         LockTasks.sync(c, widgets)
-        WeatherRuntime.sync(c, widgets.any { it.kind == Kind.WEATHER || it.kind == Kind.LOCK_CLOCK } ||
-            (widgets.any { it.kind.isHome } && HomeClient.linked(c)))
-        val calendar = widgets.any { it.kind.isCalendar } && Agenda.allowed(c)
+        WeatherRuntime.sync(c, widgets.any { StudioRuntime.weather(c, it) })
+        val calendar = widgets.any { StudioRuntime.calendar(c, it) } && Agenda.allowed(c)
         if (calendar) observe(c) else work.cancelUniqueWork(EVENTS)
-        if (calendar || LockTasks.needsAccessories(c, widgets)) {
+        if (calendar || widgets.any { StudioRuntime.clock(c, it) } || LockTasks.needsAccessories(c, widgets)) {
             work.enqueueUniquePeriodicWork(EVENT_JOB, ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<CalendarWorker>(30, TimeUnit.MINUTES)
                     .setInitialDelay(30, TimeUnit.MINUTES).build())
         } else {
             work.cancelUniqueWork(EVENT_JOB)
         }
-        if (widgets.any { it.kind.isHome } && HomeClient.linked(c) && Connections.read(c).ready) {
+        if (widgets.any { StudioRuntime.home(c, it) } && HomeClient.linked(c) && Connections.read(c).ready) {
             val policy = if (migrate) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP
             work.enqueueUniquePeriodicWork(HOUSE_JOB, policy,
                 PeriodicWorkRequestBuilder<HomeWorker>(30, TimeUnit.MINUTES)
@@ -174,7 +184,7 @@ object Tasks {
     }
 
     fun observe(c: Context, next: Boolean = false) {
-        if (!Agenda.allowed(c) || Store.widgets(c).none { it.kind.isCalendar }) return
+        if (!Agenda.allowed(c) || Store.widgets(c).none { StudioRuntime.calendar(c, it) }) return
         val constraint = Constraints.Builder()
             .addContentUriTrigger(CalendarContract.CONTENT_URI, true)
             .setTriggerContentUpdateDelay(2, TimeUnit.SECONDS)
@@ -202,18 +212,21 @@ object Tasks {
         if (items.isEmpty()) return
         val (locks, home) = items.partition { it.kind.isLock }
         if (locks.isNotEmpty()) LockTasks.redraw(c, locks)
-        val (months, others) = home.partition { it.kind == Kind.MONTH }
+        val (months, others) = home.partition { it.kind == Kind.MONTH || it.kind == Kind.CUSTOM }
         if (months.isNotEmpty()) withContext(Dispatchers.IO) {
             monthLock.withLock {
                 // Use each widget's own host dimensions even when its display is folded.
                 val host = AppWidgetManager.getInstance(c)
                 val current = Store.widgets(c).associateBy { it.id }
                 for (id in months.map { it.id }) {
-                    val item = current[id]?.takeIf { it.kind == Kind.MONTH } ?: continue
+                    val item = current[id]?.takeIf { it.kind == Kind.MONTH || it.kind == Kind.CUSTOM } ?: continue
                     val options = host.getAppWidgetOptions(id)
                     val w = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
                     val h = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
-                    val view = WidgetDrawing.render(c, CardData.load(c, item), w.toFloat(), h.toFloat())
+                    val model = CardData.load(c, item)
+                    val view = StudioRuntime.design(c, item)?.let { design ->
+                        StudioRuntime.views(c, item, options, design, model)
+                    } ?: WidgetDrawing.render(c, model, w.toFloat(), h.toFloat())
                     host.updateAppWidget(id, view)
                 }
             }
@@ -233,7 +246,8 @@ class HomeWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, args) 
     companion object { const val FROM_TAP = "user_requested" }
     override suspend fun doWork(): Result {
         val c = applicationContext
-        if (Store.widgets(c).none { it.kind.isHome } || !HomeClient.linked(c) || !Connections.read(c).ready) {
+        val installed = Store.widgets(c)
+        if (installed.none { StudioRuntime.home(c, it) } || !HomeClient.linked(c) || !Connections.read(c).ready) {
             Tasks.sync(c)
             return Result.success()
         }
@@ -241,12 +255,15 @@ class HomeWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, args) 
         val success = try {
             if (manual) {
                 Tasks.manualRefresh = true
-                Tasks.redraw(c) { it.kind.isHome }
+                Tasks.redraw(c) { StudioRuntime.home(c, it) }
             }
-            HomeClient.refresh(c, minimumAgeMs = if (manual) 3_000L else 10 * 60_000L)
+            val standard = installed.none { StudioRuntime.builtInHome(c, it) } ||
+                HomeClient.refresh(c, minimumAgeMs = if (manual) 3_000L else 10 * 60_000L)
+            val blocks = installed.flatMap { StudioRuntime.displayed(c, it) }
+            StudioHome.refresh(c, blocks) && standard
         } finally {
             if (manual) Tasks.manualRefresh = false
-            Tasks.redraw(c) { it.kind.isHome }
+            Tasks.redraw(c) { StudioRuntime.home(c, it) }
         }
         // A failed HTTP exchange is not a successful sync. Keep the last reading and
         // let Android retry with backoff, capped at two retries per scheduled cycle.
@@ -262,9 +279,11 @@ class CalendarWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, ar
         val c = applicationContext
         // When Android defers network jobs offline, also age the cached timestamp on this local
         // tick. This never starts a network request or schedules a separate alarm.
-        val stale = Store.widgets(c).any { it.kind.isHome } && HomeClient.linked(c) && HomeClient.snapshot(c).stale
+        val stale = Store.widgets(c).any { StudioRuntime.builtInHome(c, it) } && HomeClient.linked(c) && HomeClient.snapshot(c).stale
         LockTasks.pollAccessories(c)
-        Tasks.redraw(c) { it.kind.isCalendar || it.kind == Kind.WEATHER || it.kind == Kind.LOCK_CLOCK ||
+        Tasks.redraw(c) { StudioRuntime.calendar(c, it) || StudioRuntime.clock(c, it) ||
+            StudioRuntime.batteries(c, it) || StudioRuntime.weather(c, it) ||
+            (StudioRuntime.design(c, it) != null && StudioRuntime.home(c, it)) ||
             (it.kind.isHome && (stale || !WeatherRuntime.snapshot(c).available)) }
         Tasks.sync(c)
         return Result.success()
@@ -273,7 +292,7 @@ class CalendarWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, ar
 class ChangeWorker(c: Context, args: WorkerParameters) : CoroutineWorker(c, args) {
     override suspend fun doWork(): Result {
         Tasks.observe(applicationContext, next = true)
-        Tasks.redraw(applicationContext) { it.kind.isCalendar }
+        Tasks.redraw(applicationContext) { StudioRuntime.calendar(applicationContext, it) }
         return Result.success()
     }
 }
@@ -294,10 +313,10 @@ class Changes : BroadcastReceiver() {
             Tasks.sync(c, migrate = replaced)
             if ((replaced || intent.action == Intent.ACTION_BOOT_COMPLETED) &&
                 LockTasks.needsAccessories(c, Store.widgets(c))) LockTasks.accessoriesChanged(c)
-            if (replaced && Store.widgets(c).any { it.kind.isHome } &&
+            if (replaced && Store.widgets(c).any { StudioRuntime.builtInHome(c, it) } &&
                 HomeClient.linked(c) && HomeClient.snapshot(c).stale) Tasks.requestHome(c)
             Tasks.redraw(c) {
-                intent.action != Intent.ACTION_PROVIDER_CHANGED || it.kind.isCalendar
+                intent.action != Intent.ACTION_PROVIDER_CHANGED || StudioRuntime.calendar(c, it)
             }
         }
     }
@@ -307,9 +326,13 @@ class WidgetAction : BroadcastReceiver() {
         val c = context.applicationContext
         val id = intent.getIntExtra("widget", -1)
         val current = Store.widgets(c).firstOrNull { it.id == id } ?: return
-        if (current.kind.isHome && intent.action == "refresh") {
+        if (intent.action == "studio.refresh") {
+            runShort { StudioRuntime.refreshFromTap(c, current) }
+        } else if (current.kind.isHome && intent.action == "refresh") {
             Tasks.requestHome(c, fromTap = true)
-        } else if (current.kind.isCalendar && intent.action == "select") {
+        } else if (intent.action == "select" && StudioRuntime.calendar(c, current)) {
+            val applied = StudioRuntime.design(c, current)
+            if (intent.hasExtra("revision") && applied?.revision != intent.getLongExtra("revision", -1L)) return
             val day = intent.getLongExtra("day", Long.MAX_VALUE)
             if (day !in -365243..3652424) return
             Store.select(c, id, LocalDate.ofEpochDay(day))

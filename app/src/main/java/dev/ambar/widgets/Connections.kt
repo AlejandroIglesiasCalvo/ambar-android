@@ -9,8 +9,8 @@ import java.net.URI
 data class Connections(val values: Map<String, String> = emptyMap()) {
     operator fun get(key: String) = values[key].orEmpty()
 
-    val ready: Boolean get() = this["HA_URL"].isNotBlank() &&
-        fields.any { it.endsWith("_ENTITY") && this[it].isNotBlank() } && validationError() == null
+    val ready: Boolean get() = this["HA_URL"].isNotBlank() && validationError() == null
+    val hasEntities: Boolean get() = fields.any { it.endsWith("_ENTITY") && this[it].isNotBlank() }
 
     fun normalized() = Connections(values.mapValues { (key, value) ->
         val text = value.trim()

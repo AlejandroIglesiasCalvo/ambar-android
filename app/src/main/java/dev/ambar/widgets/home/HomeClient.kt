@@ -2,6 +2,9 @@ package dev.ambar.widgets.home
 
 import android.content.Context
 import android.net.Uri
+import dev.ambar.widgets.studio.StudioHome
+import dev.ambar.widgets.studio.StudioSession
+import dev.ambar.widgets.studio.StudioStore
 import dev.ambar.widgets.Connections
 import dev.ambar.widgets.Kind
 import dev.ambar.widgets.Store
@@ -26,7 +29,7 @@ import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-/** Read-only Home Assistant integration for values configured on this installation. */
+/** Owns the Home Assistant login, token renewal and the original Casa readouts. */
 object HomeClient {
     private const val LOOPBACK_HOST = "127.0.0.1"
     private const val CLIENT_PATH = "/ambar"
@@ -38,6 +41,7 @@ object HomeClient {
     private const val SNAPSHOT_KEY = "snapshot"
     private const val SNAPSHOT_ORIGIN_KEY = "snapshot_origin"
     private const val SNAPSHOT_CONFIG_KEY = "snapshot_configuration"
+    private const val STUDIO_ACCOUNT = "studio_account"
     private const val CREDENTIALS_KEY = "credentials"
     private const val PENDING_KEY = "pending_oauth"
 
@@ -100,6 +104,50 @@ object HomeClient {
             credentials.nonEmptyString("client_id") != null
     }
 
+    // New authorizations get a random, local namespace. Existing installations have
+    // no such field yet. Keep their opaque namespace stable across token rotation.
+    private fun studioIdentity(root: JSONObject, origin: String): String {
+        val credentials = root.optJSONObject(CREDENTIALS_KEY) ?: return ""
+        if (credentials.nonEmptyString("origin") != origin) return ""
+        val refresh = credentials.nonEmptyString("refresh_token") ?: return ""
+        val client = credentials.nonEmptyString("client_id") ?: return ""
+        return root.nonEmptyString(STUDIO_ACCOUNT) ?: Base64.getUrlEncoder().withoutPadding().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(
+                "local-studio\n$origin\n$client\n$refresh".toByteArray(StandardCharsets.UTF_8)
+            )
+        )
+    }
+
+    internal fun studioAccount(context: Context): String {
+        val app = context.applicationContext
+        val config = configuration(app) ?: return ""
+        val root = HomeVault.load(app) ?: return ""
+        return studioIdentity(root, config.baseUrl)
+    }
+
+    internal fun configuredEntities(context: Context): List<String> =
+        configuration(context.applicationContext)?.stateEntities(expanded = true).orEmpty()
+
+    /** No new authorization and no token in the editor or its saved state. */
+    internal suspend fun studioSession(context: Context, expected: String): StudioSession? =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            operationMutex.withLock {
+                val config = configuration(app) ?: return@withContext null
+                val root = HomeVault.load(app) ?: return@withContext null
+                if (expected.isBlank() || expected != studioIdentity(root, config.baseUrl)) return@withContext null
+                val previous = readCredentials(root) ?: return@withContext null
+                val fresh = ensureFreshAccessToken(app, root, config, previous) ?: return@withContext null
+                if (!configurationStillCurrent(app, config)) return@withContext null
+                StudioSession(config.baseUrl, fresh.accessToken)
+            }
+        }
+
+    private fun resetStudio(context: Context) {
+        StudioHome.clear(context)
+        StudioStore.clearBindings(context)
+    }
+
     suspend fun logout(context: Context) = operationMutex.withLock {
         withContext(Dispatchers.IO) {
             val appContext = context.applicationContext
@@ -120,6 +168,7 @@ object HomeClient {
                 )
             }
             HomeVault.clear(appContext, removeKey = true)
+            resetStudio(appContext)
         }
     }
 
@@ -133,7 +182,7 @@ object HomeClient {
 
             val expanded = Store.widgets(app).any { it.kind == Kind.HOME && it.style.details }
             val requestedEntities = configuration.stateEntities(expanded)
-            if (requestedEntities.isEmpty()) return@withContext false
+            if (requestedEntities.isEmpty()) return@withContext linked(app)
 
             val previous = snapshotFor(root, configuration)
             if (minimumAgeMs > 0 && !previous.stale && !previous.partial &&
@@ -209,7 +258,10 @@ object HomeClient {
             expiresAt = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(expiresIn)
         )
         root.put(CREDENTIALS_KEY, credentials.toJson())
-        return HomeVault.save(context, root)
+        root.put(STUDIO_ACCOUNT, randomUrlToken(24))
+        val saved = HomeVault.save(context, root)
+        if (saved) resetStudio(context)
+        return saved
     }
 
     private fun isExpectedCallback(uri: Uri, pending: JSONObject): Boolean {
@@ -394,6 +446,7 @@ object HomeClient {
             refreshToken = refreshToken,
             expiresAt = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(expiresIn)
         )
+        root.put(STUDIO_ACCOUNT, studioIdentity(root, configuration.baseUrl))
         root.put(CREDENTIALS_KEY, updated.toJson())
         return updated.takeIf { HomeVault.save(context, root) }
     }
@@ -419,6 +472,8 @@ object HomeClient {
         val credentials = root.optJSONObject(CREDENTIALS_KEY)
         if (credentials != null && credentials.nonEmptyString("origin") != configuration.baseUrl) {
             root.remove(CREDENTIALS_KEY)
+            root.remove(STUDIO_ACCOUNT)
+            resetStudio(context)
             changed = true
         }
         val pending = root.optJSONObject(PENDING_KEY)
@@ -511,8 +566,8 @@ object HomeClient {
 
     private fun configuration(context: Context): Configuration? {
         val connections = Connections.read(context.applicationContext)
-        // An older installation with only a weather entity must still be able to revoke its session.
-        if (connections.validationError() != null || (!connections.ready && !linked(context))) return null
+        // Authorization precedes sensor selection in the studio.
+        if (connections.validationError() != null) return null
         val baseUrl = validatedHttpsBase(connections["HA_URL"]) ?: return null
         val fingerprintInput = Connections.fields.sorted().joinToString("\n") { key ->
             "$key=${connections[key]}"

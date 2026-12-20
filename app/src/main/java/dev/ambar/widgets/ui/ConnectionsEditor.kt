@@ -205,12 +205,12 @@ private fun ConnectionOverview(
 
             Text(
                 when {
-                    state.linked -> "Cierra sesión en Mi casa para editar las conexiones."
+                    state.linked -> "Puedes elegir sensores en Mis widgets. Para cambiar el servidor, cierra sesión."
                     state.linking -> "Espera a que termine la vinculación o cancélala para editar."
                     state.busy -> "Espera a que termine la operación para editar las conexiones."
-                    canLink -> "El servidor y al menos una entidad están configurados."
+                    canLink -> "Servidor configurado. Tras vincular tu cuenta, podrás elegir sensores en Mis widgets."
                     !urlsValid -> "Revisa que el servidor use HTTPS sin ruta y que el enlace opcional de Dot apunte a /dots."
-                    else -> "Añade la URL del servidor y al menos una entidad para activar la vinculación."
+                    else -> "Añade la URL del servidor para vincular Home Assistant."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -294,7 +294,7 @@ private fun ConnectionsEditor(
             if (!editable) {
                 ConnectionNotice(
                     if (linked) {
-                        "Cierra sesión en Mi casa para editar las conexiones."
+                        "Puedes elegir sensores en Mis widgets. Para cambiar el servidor, cierra sesión."
                     } else {
                         "Espera a que termine la operación para editar las conexiones."
                     }
@@ -307,7 +307,7 @@ private fun ConnectionsEditor(
                 }
             } else {
                 Text(
-                    "Puedes guardar el formulario vacío. Para vincular, se necesita el servidor y al menos una entidad.",
+                    "Puedes guardar el formulario vacío. Para vincular tu cuenta basta con la URL del servidor. Las entidades del panel clásico son opcionales.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

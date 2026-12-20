@@ -33,7 +33,7 @@ object LockAgenda {
             .atStartOfDay(zone)
             .toInstant()
             .toEpochMilli()
-        val unique = events.distinctBy(::occurrenceKey)
+        val unique = events.filterNot { it.dotOnly }.distinctBy(::occurrenceKey)
             .filter { it.end >= it.start }
 
         val activeAllDay = unique.filter { event ->

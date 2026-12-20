@@ -1,5 +1,7 @@
 package dev.ambar.widgets
 
+import dev.ambar.widgets.studio.StudioRuntime
+import dev.ambar.widgets.studio.StudioStore
 import android.appwidget.AppWidgetManager
 import dev.ambar.widgets.weather.LocalWeather
 import dev.ambar.widgets.weather.WeatherRuntime
@@ -23,6 +25,7 @@ val Kind.isCalendar get() = this == Kind.TODAY || this == Kind.MONTH || this == 
 val Kind.isHome get() = this == Kind.HOME
 val Kind.hasWeather get() = this == Kind.WEATHER || this == Kind.LOCK_CLOCK || isHome
 val Kind.receiver get() = when (this) {
+    Kind.CUSTOM -> CustomReceiver::class.java
     Kind.TODAY -> TodayReceiver::class.java
     Kind.MONTH -> MonthReceiver::class.java
     Kind.HOME -> HomeReceiver::class.java
@@ -88,13 +91,13 @@ object Store {
     }
     private fun style(c: Context, id: Int, kind: Kind, inner: Boolean?) = with(prefs(c)) {
         val default = if (inner == true) Style(opacity = 80) else kind.defaultStyle()
-        Style(
+        StudioStore.classic(c, id, Style(
             getInt("$id.opacity", default.opacity).coerceIn(if (kind.isLock) 0 else 55, 100),
             getFloat("$id.scale", default.scale).coerceIn(.85f, 1.15f),
             getInt("$id.accent", default.accent), getBoolean("$id.titles", true),
             getBoolean("$id.details", true), getBoolean("$id.showClock", true),
             getBoolean("$id.darkInk", false), getBoolean("$id.pageButtons", false)
-        )
+        ))
     }
     fun save(c: Context, instance: Instance) {
         val (id, _, style) = instance
@@ -102,7 +105,12 @@ object Store {
             .putInt("$id.accent", style.accent).putBoolean("$id.titles", style.titles)
             .putBoolean("$id.details", style.details).putBoolean("$id.showClock", style.showClock)
             .putBoolean("$id.darkInk", style.darkInk).putBoolean("$id.pageButtons", style.pageButtons).apply()
+        StudioStore.nativeSaved(c, id)
     }
+    /** Visibility is a local choice. Changing it does not overwrite the layout or its undo slot. */
+    fun visibility(c: Context, id: Int, titles: Boolean, details: Boolean): Boolean =
+        prefs(c).edit().putBoolean("$id.titles", titles).putBoolean("$id.details", details).commit()
+
     fun select(c: Context, id: Int, date: LocalDate) {
         prefs(c).edit().putLong("$id.day", date.toEpochDay())
             .putLong("$id.setAt", LocalDate.now().toEpochDay()).apply()
@@ -112,6 +120,7 @@ object Store {
         else LocalDate.ofEpochDay(getLong("$id.day", today.toEpochDay()))
     }
     fun delete(c: Context, id: Int) {
+        StudioStore.delete(c, id)
         val p = prefs(c)
         val edit = p.edit()
         p.all.keys.filter { it.startsWith("$id.") }.forEach { edit.remove(it) }
@@ -146,19 +155,20 @@ data class CardData(
 ) {
     /** The month shows the complete selected day, including appointments that have already ended. */
     fun dayAppointments(): List<Appointment> =
-        dev.ambar.widgets.agenda.AgendaLogic.distinct(events[selected].orEmpty())
+        dev.ambar.widgets.agenda.AgendaLogic.distinct(events[selected].orEmpty().filterNot { it.dotOnly })
 
     /** Fill gaps in the compact Today widget with clearly dated upcoming appointments. */
     fun upcoming(limit: Int): List<Pair<LocalDate, Appointment>> {
         val window = if (instance.kind == Kind.TODAY && selected == today) 0..7 else 0..0
         return window.asSequence().map { selected.plusDays(it.toLong()) }
-            .flatMap { day -> events[day].orEmpty().asSequence().map { day to it } }
+            .flatMap { day -> events[day].orEmpty().asSequence().filterNot { it.dotOnly }.map { day to it } }
             .distinctBy { (_, event) -> Triple(event.id, event.start, event.end) }
             .take(limit).toList()
     }
 
     companion object {
         fun load(c: Context, item: Instance): CardData {
+            StudioRuntime.design(c, item)?.let { return StudioRuntime.load(c, item, it) }
             val today = LocalDate.now()
             val date = Store.selected(c, item.id, today)
             if (item.kind == Kind.WEATHER || item.kind == Kind.LOCK_CLOCK) {
