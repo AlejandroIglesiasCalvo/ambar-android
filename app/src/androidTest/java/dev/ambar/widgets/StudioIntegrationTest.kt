@@ -36,6 +36,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
@@ -138,7 +139,7 @@ class StudioIntegrationTest {
         assertFalse("El renderizado intentó usar la red", network.get())
     }
 
-    // Only the two host tests require BIND_APPWIDGET. The runner must explicitly opt in
+    // Only the host tests require BIND_APPWIDGET. The runner must explicitly opt in
     // on a clean API 37 x86_64 AVD. Never request permissions or change the device network.
     private fun withHost(hostId: Int, test: Fixture.() -> Unit) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("ambarStudio") == "true")
@@ -172,8 +173,20 @@ class StudioIntegrationTest {
 
         fun redraw() = runBlocking { Tasks.redraw(c) { it.id in ids } }
 
+        fun await(item: Instance, marker: String? = null, native: Int? = null) =
+            awaitView(item, "$marker, $native") { root ->
+                val clock = root.findViewById<TextClock>(R.id.studio_clock)
+                if (native != null) {
+                    clock == null && root.findViewById<View>(native) != null
+                } else {
+                    val blocks = root.blocks()
+                    clock != null && blocks.size == 4 && blocks[0].contentDescription == marker &&
+                        !blocks[0].hasOnClickListeners() && blocks[3].hasOnClickListeners()
+                }
+            }
+
         // createView retrieves what Android has actually stored. Glance publishes asynchronously.
-        fun await(item: Instance, marker: String? = null, native: Int? = null) {
+        fun awaitView(item: Instance, expected: String, matches: (AppWidgetHostView) -> Boolean) {
             val until = SystemClock.elapsedRealtime() + 15_000
             val info = requireNotNull(manager.getAppWidgetInfo(item.id))
             val size = LockTasks.sizes(item.kind, manager.getAppWidgetOptions(item.id)).single()
@@ -183,19 +196,12 @@ class StudioIntegrationTest {
                     val root = host.createView(c, item.id, info)
                     root.setPadding(0, 0, 0, 0)
                     root.measureAt(size)
-                    val clock = root.findViewById<TextClock>(R.id.studio_clock)
-                    ready = if (native != null) {
-                        clock == null && root.findViewById<View>(native) != null
-                    } else {
-                        val blocks = root.blocks()
-                        clock != null && blocks.size == 4 && blocks[0].contentDescription == marker &&
-                            !blocks[0].hasOnClickListeners() && blocks[3].hasOnClickListeners()
-                    }
+                    ready = matches(root)
                 }
                 if (ready) return
                 SystemClock.sleep(100)
             } while (SystemClock.elapsedRealtime() < until)
-            fail("Android no publicó la vista esperada de ${item.kind} #${item.id} ($marker, $native)")
+            fail("Android no publicó la vista esperada de ${item.kind} #${item.id} ($expected)")
         }
 
         fun close() {
@@ -204,6 +210,57 @@ class StudioIntegrationTest {
             Tasks.sync(c)
             assertTrue(Store.widgets(c).none { it.id in ids })
             ids.forEach { assertEquals(0L, StudioStore.revision(c, it)) }
+        }
+    }
+
+    @Test fun todayButtonReturnsOnlyTappedCalendarToToday() = withHost(8093) {
+        val outer = bind(Kind.MONTH, SizeF(376f, 679f))
+        val inside = bind(Kind.MONTH, SizeF(466f, 721f))
+        val custom = bind(Kind.CUSTOM, SizeF(328f, 540f))
+        val design = Design("Mes", Layout(listOf(Block(Part.MONTH, span = 2, weight = 3))))
+        assertTrue(StudioStore.apply(c, custom.id, design, 0L))
+        val today = LocalDate.now()
+        val expected = linkedMapOf(
+            outer to today.minusYears(1).minusMonths(2),
+            inside to today.plusYears(1).plusMonths(3),
+            custom to today.minusYears(2).minusMonths(4)
+        )
+        expected.forEach { (item, date) -> Store.select(c, item.id, date) }
+        redraw()
+
+        fun checkCalendar(item: Instance, date: LocalDate, tap: Boolean) {
+            val month = date.format(DateTimeFormatter.ofPattern("MMMM yyyy", spanish))
+            val day = date.format(DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", spanish))
+            awaitView(item, date.toString()) { root ->
+                val targets = root.blocks()
+                val title = targets.firstOrNull {
+                    it.contentDescription.toString().startsWith(month, ignoreCase = true)
+                } ?: return@awaitView false
+                assertTrue(title.hasOnClickListeners())
+                assertTrue(targets.any {
+                    val label = it.contentDescription.toString()
+                    label.contains(day) && (item == custom || label.contains(", seleccionado"))
+                })
+                val button = targets.single { it.contentDescription == "Volver a hoy" }
+                assertTrue(button.width in 1 until root.width / 3 && button.height > 0)
+                assertTrue(button.top < root.height / 4)
+                val controls = listOf("Mes anterior", "Mes siguiente") +
+                    if (item == inside) listOf("Abrir Dot en ChatGPT") else emptyList()
+                for (label in controls) {
+                    val control = targets.single { it.contentDescription == label }
+                    assertTrue(control.hasOnClickListeners())
+                    assertTrue(button.right <= control.left + 1 || control.right <= button.left + 1)
+                }
+                if (tap) assertTrue(button.performClick())
+                true
+            }
+        }
+
+        for (item in expected.keys.toList()) {
+            checkCalendar(item, expected.getValue(item), tap = true)
+            checkCalendar(item, today, tap = false)
+            expected[item] = today
+            expected.forEach { (other, date) -> assertEquals(date, Store.selected(c, other.id, today)) }
         }
     }
 

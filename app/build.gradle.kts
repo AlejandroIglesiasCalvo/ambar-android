@@ -10,8 +10,8 @@ android {
         applicationId = "dev.ambar.widgets"
         minSdk = 31
         targetSdk = 37
-        versionCode = 18
-        versionName = "3.0.0"
+        versionCode = 20
+        versionName = "3.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }

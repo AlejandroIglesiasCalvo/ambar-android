@@ -115,7 +115,7 @@ internal object WeatherRuntime {
     fun automatic(c: Context) = enabled(c) && allowed(c) &&
         c.checkSelfPermission(ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
     fun locationOn(c: Context) = c.getSystemService(LocationManager::class.java)?.isLocationEnabled == true
-    private fun blocked(c: Context): String? = when {
+    internal fun blocked(c: Context): String? = when {
         !enabled(c) -> "Activar tiempo local"
         !allowed(c) -> "Sin permiso de ubicación"
         !locationOn(c) -> "Ubicación desactivada"

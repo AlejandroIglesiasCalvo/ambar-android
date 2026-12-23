@@ -21,7 +21,17 @@ private const val EVENING = 18
 private const val SNOW = -1
 private const val UNCERTAIN = -2
 
-private data class Day(val date: LocalDate, val low: Double, val high: Double, val change: Double?)
+internal data class Day(
+    val date: LocalDate, val low: Double, val high: Double, val change: Double?,
+    val code: Int?, val probability: Int?, val sunrise: Long?, val sunset: Long?
+) {
+    fun daylight(time: Long): Boolean? =
+        if (sunrise != null && sunset != null && sunrise < sunset) time in sunrise until sunset else null
+}
+
+internal data class ForecastHour(
+    val time: Long, val temperature: Int?, val code: Int?, val probability: Int?, val night: Boolean
+)
 
 // Open-Meteo's precipitation, precipitation codes, probability and gusts describe the
 // preceding hour. Temperature is an instantaneous reading at the timestamp itself.
@@ -46,12 +56,39 @@ private data class Hour(
 private data class Signal(val start: Long, val label: String, val severity: Int, val leadHours: Int)
 
 /** A single forecast for one area. Calendar boundaries and display times use its own zone. */
+@ConsistentCopyVisibility
 data class Outlook private constructor(
     private val zone: ZoneId, private val days: List<Day>, private val hours: List<Hour>
 ) {
     override fun toString() = "Outlook()"
 
-    private fun local(time: Long) = Instant.ofEpochMilli(time).atZone(zone)
+    internal fun local(time: Long) = Instant.ofEpochMilli(time).atZone(zone)
+
+    internal fun upcomingDays(now: Long): List<Day> {
+        val today = local(now).toLocalDate()
+        return days.filter { it.date >= today }
+    }
+
+    // Both the scene and the current slot follow sunrise/sunset as the snapshot ages.
+    internal fun isNight(time: Long, fallbackDaytime: Boolean? = null): Boolean {
+        val at = local(time)
+        val day = days.firstOrNull { it.date == at.toLocalDate() }
+        return !(day?.daylight(time) ?: fallbackDaytime ?: (at.hour in 7..19))
+    }
+
+    // At 13:15 the first slot uses the current observation, then the 14:00 temperature.
+    // Rain for 14:00–15:00 belongs to the 15:00 row. Never shift across a gap in the feed.
+    internal fun upcomingHours(now: Long, currentDaytime: Boolean? = null): List<ForecastHour> {
+        val byTime = hours.associateBy { it.time }
+        return hours.asSequence().filter { it.time > now && it.start < now + 24 * HOUR }
+            .take(24).map { end ->
+                val start = byTime[end.start]
+                val code = end.code?.takeIf { it >= 51 } ?: start?.code?.takeIf { it < 51 }
+                    ?: end.code
+                ForecastHour(end.start, start?.temperature?.roundToInt(), code, end.probability?.roundToInt(),
+                    if (end.start <= now) isNight(now, currentDaytime) else isNight(end.start))
+            }.toList()
+    }
 
     private fun clock(time: Long): String {
         val t = local(time)
@@ -178,7 +215,10 @@ data class Outlook private constructor(
     // Only the fields used for display and alerts enter the existing encrypted cache.
     internal fun encode(): JSONObject = JSONObject()
         .put("zone", zone.id)
-        .put("days", JSONArray(days.map { JSONArray(listOf(it.date.toString(), it.low, it.high, it.change)) }))
+        .put("days", JSONArray(days.map {
+            JSONArray(listOf(it.date.toString(), it.low, it.high, it.change,
+                it.code, it.probability, it.sunrise, it.sunset))
+        }))
         .put("hours", JSONArray(hours.map {
             JSONArray(listOf(it.time, it.code, it.probability, it.mm, it.gust, it.temperature))
         }))
@@ -193,7 +233,9 @@ data class Outlook private constructor(
         internal fun parse(body: JSONObject, zone: ZoneId, today: LocalDate, dates: Map<LocalDate, Int>): Outlook? {
             val hourly = body.optJSONObject("hourly") ?: return null
             val time = hourly.optJSONArray("time") ?: return null
-            if (time.length() !in 1..96) return null
+            // Seven forecast days and yesterday, allowing for a clock change. Only the
+            // original two-day window is used for hourly alerts and cached on the device.
+            if (time.length() !in 1..194) return null
             val codes = hourly.optJSONArray("weather_code")
             val probabilities = hourly.optJSONArray("precipitation_probability")
             val amounts = hourly.optJSONArray("precipitation")
@@ -212,14 +254,20 @@ data class Outlook private constructor(
             val daily = body.getJSONObject("daily")
             val lows = daily.getJSONArray("temperature_2m_min")
             val highs = daily.getJSONArray("temperature_2m_max")
-            val days = listOf(today, today.plusDays(1)).mapNotNull { date ->
+            val days = (0L..6L).mapNotNull { delta ->
+                val date = today.plusDays(delta)
                 val i = dates[date] ?: return@mapNotNull null
                 val low = lows.opt(i).temp() ?: return@mapNotNull null
                 val high = highs.opt(i).temp() ?: return@mapNotNull null
                 if (low > high) return@mapNotNull null
                 // Yesterday's maximum comes from the same query and is never stored.
                 val change = dates[date.minusDays(1)]?.let { highs.opt(it).temp() }?.let { high - it }
-                Day(date, low, high, change)
+                fun sun(key: String) = runCatching {
+                    Forecast.instant(daily.optJSONArray(key)?.opt(i), zone)
+                }.getOrNull()?.takeIf { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == date }
+                Day(date, low, high, change, daily.optJSONArray("weather_code")?.opt(i).code(),
+                    daily.optJSONArray("precipitation_probability_max")?.opt(i).number(0.0, 100.0)?.roundToInt(),
+                    sun("sunrise"), sun("sunset"))
             }
             return Outlook(zone, days, hours)
         }
@@ -228,11 +276,13 @@ data class Outlook private constructor(
             val zone = ZoneId.of(data.getString("zone"))
             val dates = data.getJSONArray("days")
             val rows = data.getJSONArray("hours")
-            require(dates.length() <= 2 && rows.length() in 1..96)
+            require(dates.length() <= 7 && rows.length() in 1..96)
             val days = List(dates.length()) { i ->
                 val row = dates.getJSONArray(i)
                 Day(LocalDate.parse(row.getString(0)), row.getDouble(1), row.getDouble(2),
-                    row.opt(3).number(-180.0, 180.0))
+                    row.opt(3).number(-180.0, 180.0), row.opt(4).code(),
+                    row.opt(5).number(0.0, 100.0)?.roundToInt(),
+                    (row.opt(6) as? Number)?.toLong(), (row.opt(7) as? Number)?.toLong())
             }
             val hours = List(rows.length()) { i ->
                 val row = rows.getJSONArray(i)

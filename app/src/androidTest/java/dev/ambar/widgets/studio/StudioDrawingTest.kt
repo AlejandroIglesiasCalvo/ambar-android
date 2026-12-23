@@ -108,6 +108,7 @@ class StudioDrawingTest {
                 assertTrue(children.count { it.hasOnClickListeners() } >= 38)
                 val descriptions = children.map { it.contentDescription.toString() }
                 assertTrue("Mes anterior" in descriptions && "Mes siguiente" in descriptions)
+                assertTrue(children.single { it.contentDescription == "Volver a hoy" }.hasOnClickListeners())
                 assertTrue("Abrir Dot en ChatGPT" in descriptions)
                 assertTrue(descriptions.none { it.contains("Guardia") || it.contains("Privado") })
 

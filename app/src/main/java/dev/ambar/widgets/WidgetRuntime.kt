@@ -322,6 +322,8 @@ class Changes : BroadcastReceiver() {
     }
 }
 class WidgetAction : BroadcastReceiver() {
+    companion object { const val RETURN_TODAY = "calendar.today" }
+
     override fun onReceive(context: Context, intent: Intent) {
         val c = context.applicationContext
         val id = intent.getIntExtra("widget", -1)
@@ -330,12 +332,16 @@ class WidgetAction : BroadcastReceiver() {
             runShort { StudioRuntime.refreshFromTap(c, current) }
         } else if (current.kind.isHome && intent.action == "refresh") {
             Tasks.requestHome(c, fromTap = true)
-        } else if (intent.action == "select" && StudioRuntime.calendar(c, current)) {
+        } else if ((intent.action == "select" || intent.action == RETURN_TODAY) && StudioRuntime.calendar(c, current)) {
             val applied = StudioRuntime.design(c, current)
             if (intent.hasExtra("revision") && applied?.revision != intent.getLongExtra("revision", -1L)) return
-            val day = intent.getLongExtra("day", Long.MAX_VALUE)
-            if (day !in -365243..3652424) return
-            Store.select(c, id, LocalDate.ofEpochDay(day))
+            if (intent.action == RETURN_TODAY) {
+                Store.returnToToday(c, id)
+            } else {
+                val day = intent.getLongExtra("day", Long.MAX_VALUE)
+                if (day !in -365243..3652424) return
+                Store.select(c, id, LocalDate.ofEpochDay(day))
+            }
             runShort { Tasks.redraw(c) { it.id == id } }
         }
     }

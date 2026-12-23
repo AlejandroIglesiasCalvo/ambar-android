@@ -109,13 +109,16 @@ internal object StudioRuntime {
         return if (rendered.size == 1) rendered.values.first() else RemoteViews(rendered)
     }
 
-    fun tapDay(c: Context, data: CardData, design: Design, block: Block, day: LocalDate): PendingIntent? {
+    /** A null date follows the device's current day, even when the host reuses yesterday's view. */
+    fun tapDay(c: Context, data: CardData, design: Design, block: Block, day: LocalDate?): PendingIntent? {
         val id = data.instance.id
         if (id <= 0 || data.preview || block.part != Part.MONTH) return null
-        val pick = Intent(c, WidgetAction::class.java).setAction("select")
-            .setIdentifier("day/$id/${design.revision}/${block.key}/${day.toEpochDay()}")
-            .putExtra("widget", id).putExtra("day", day.toEpochDay())
+        val pick = Intent(c, WidgetAction::class.java)
+            .setAction(if (day == null) WidgetAction.RETURN_TODAY else "select")
+            .setIdentifier("day/$id/${design.revision}/${block.key}/${day?.toEpochDay() ?: "today"}")
+            .putExtra("widget", id)
             .putExtra("revision", design.revision).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        if (day != null) pick.putExtra("day", day.toEpochDay())
         return PendingIntent.getBroadcast(c, 0, pick,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -131,7 +134,7 @@ internal object StudioRuntime {
             Part.DOT -> Links.dot(c)
             Part.CLOCK -> Links.clock(c)
             Part.DATE, Part.MONTH, Part.AGENDA -> Agenda.open(c, data.selected)
-            Part.WEATHER, Part.FORECAST -> WeatherActivity.intent(c, refresh = true)
+            Part.WEATHER, Part.FORECAST -> WeatherActivity.intent(c)
             Part.HOME, Part.ENERGY, Part.POWER -> Links.home(c)
             Part.SENSOR, Part.GRAPH, Part.GAUGE -> if (block.binding == null) edit else Links.home(c)
             Part.REFRESH -> return PendingIntent.getBroadcast(c, code,

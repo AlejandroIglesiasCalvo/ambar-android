@@ -187,7 +187,67 @@ class OutlookTest {
         assertEquals(2, Instant.ofEpochMilli(second).atZone(zone).hour)
         val data = forecast(first, fall) { hour("weather_code", 4, 61) }
         assertEquals(second, data.outlook!!.alerts(first).single().start)
+        val hours = data.outlook.upcomingHours(first)
+        assertEquals(listOf(first, second), hours.take(2).map { it.time })
+        assertEquals(61, hours[1].code)
         assertEquals("Mañana · Despejado · 7° a 18°", data.tomorrow)
+    }
+
+    @Test fun weekAndNext24HoursSurviveTheEncryptedCacheFormat() {
+        val now = at(23, 30)
+        val data = forecast(now) {
+            getJSONObject("current").put("apparent_temperature", 10.6).put("wind_speed_10m", 12.2).put("is_day", 0)
+            val daily = getJSONObject("daily")
+            for (i in 3..7) {
+                daily("time", i, at(0, date = day.plusDays(i - 1L)) / 1000)
+                daily("temperature_2m_max", i, 20)
+                daily("temperature_2m_min", i, 8)
+                daily("weather_code", i, 3)
+            }
+            daily.put("sunrise", JSONArray(List(8) { at(7, date = day.plusDays(it - 1L)) / 1000 }))
+            daily.put("sunset", JSONArray(List(8) { at(20, date = day.plusDays(it - 1L)) / 1000 }))
+            daily.put("precipitation_probability_max", JSONArray(listOf(70, 5, 92, 0, 100, -1, 200, null)))
+            getJSONObject("hourly").put("time", JSONArray(List(192) { at(it) / 1000 }))
+            hour("weather_code", 25, 63)
+            hour("precipitation_probability", 25, 92)
+            hour("temperature_2m", 24, 9.0)
+            hour("temperature_2m", 25, 7.0)
+        }
+        val restored = LocalWeather.decode(JSONObject(data.encode().toString()), now)
+        assertEquals(data, restored)
+        assertEquals(11, restored.feelsLike)
+        assertEquals(12, restored.wind)
+        assertEquals(false, restored.daytime)
+        val forecast = restored.outlook!!
+        val days = forecast.upcomingDays(now)
+        assertEquals((0L..6L).map { day.plusDays(it) }, days.map { it.date })
+        assertEquals(listOf(5, 92, 0, 100, null, null, null), days.map { it.probability })
+        assertEquals(at(7), days.first().sunrise)
+        assertTrue(forecast.isNight(at(6, 59), fallbackDaytime = true))
+        assertFalse(forecast.isNight(at(7), fallbackDaytime = false))
+        assertFalse(forecast.upcomingHours(at(7), currentDaytime = false).first().night)
+        assertTrue(forecast.upcomingHours(at(20), currentDaytime = true).first().night)
+        val hours = forecast.upcomingHours(now)
+        assertEquals(24, hours.size)
+        assertEquals(ForecastHour(at(24), 9, 63, 92, true), hours[1])
+        assertEquals(7, hours[2].temperature)
+        assertFalse(hours.first { it.time == at(31) }.night)
+        assertEquals(at(24), forecast.alerts(now).single().start)
+        assertEquals(day.plusDays(1), forecast.upcomingDays(at(24)).first().date)
+        assertNull(LocalWeather.decode(data.encode(), now + WEATHER_LIMIT).outlook)
+    }
+
+    @Test fun springGapAndUnreportedHoursAreNotInvented() {
+        val date = LocalDate.of(2030, 3, 31)
+        val now = at(1, 15, date)
+        val outlook = forecast(now, date) {
+            hour("time", 3, JSONObject.NULL)
+            hour("precipitation_probability", 4, JSONObject.NULL)
+        }.outlook!!
+        val hours = outlook.upcomingHours(now)
+        assertEquals(listOf(1, 4, 5), hours.take(3).map { outlook.local(it.time).hour })
+        assertNull(hours[1].temperature)
+        assertNull(hours[1].probability)
     }
 
     @Test fun wakeSummaryWaitsForANewForecastAndSurvivesProcessRestart() {

@@ -736,6 +736,10 @@ private fun LocalWeatherAccess() {
             FilledTonalButton(
                 onClick = { context.startActivity(dev.ambar.widgets.weather.WeatherActivity.intent(context)) },
                 modifier = Modifier.fillMaxWidth()
+            ) { Text("Ver previsión") }
+            FilledTonalButton(
+                onClick = { context.startActivity(dev.ambar.widgets.weather.WeatherSettingsActivity.intent(context)) },
+                modifier = Modifier.fillMaxWidth()
             ) { Text("Configurar Tiempo") }
         }
     }
@@ -796,7 +800,7 @@ private fun SectionHeading(title: String, supportingText: String? = null) {
 }
 
 @Composable
-private fun SurfaceCard(
+internal fun SurfaceCard(
     modifier: Modifier = Modifier,
     padding: PaddingValues = PaddingValues(16.dp),
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit

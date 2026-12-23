@@ -115,6 +115,10 @@ object Store {
         prefs(c).edit().putLong("$id.day", date.toEpochDay())
             .putLong("$id.setAt", LocalDate.now().toEpochDay()).apply()
     }
+    fun returnToToday(c: Context, id: Int) {
+        // Drop the override. The next render resolves today in the phone's current time zone.
+        prefs(c).edit().remove("$id.day").remove("$id.setAt").apply()
+    }
     fun selected(c: Context, id: Int, today: LocalDate): LocalDate = with(prefs(c)) {
         if (getLong("$id.setAt", -1L) != today.toEpochDay()) today
         else LocalDate.ofEpochDay(getLong("$id.day", today.toEpochDay()))

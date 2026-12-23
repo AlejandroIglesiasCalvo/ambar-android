@@ -41,7 +41,9 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter>
         </activity>
         <activity android:name=".agenda.BirthdayActivity" android:exported="false" />
+        <activity android:name=".weather.WeatherSettingsActivity" android:exported="false" />
         <activity android:name=".weather.WeatherActivity" android:exported="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:excludeFromRecents="true" android:taskAffinity="" />
         <activity android:name=".EventActivity" android:exported="false"
             android:theme="@android:style/Theme.NoDisplay" />

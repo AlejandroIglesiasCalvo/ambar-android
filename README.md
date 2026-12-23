@@ -1,16 +1,16 @@
 # Ámbar
 
-**Ámbar 3.0.0** incluye ocho widgets y un editor para Android 12 o posterior. En **Mis widgets** puedes combinar la previsión, tus citas, sensores y accesos directos. El diseño se adapta al ancho disponible. Puedes editar cada copia del escritorio o del bloqueo sin quitarla de su sitio.
+**Ámbar 3.1.0** incluye ocho widgets y un editor para Android 12 o posterior. En **Mis widgets** puedes combinar la previsión, tus citas, sensores y accesos directos. El diseño se adapta al ancho disponible. Puedes editar cada copia del escritorio o del bloqueo sin quitarla de su sitio.
 
-**Instala la APK firmada desde la sección Releases de este repositorio.** La app se entrega sin cuentas, servidores ni entidades. Puedes usar el reloj, el calendario y Tiempo sin configurar Home Assistant.
+**Descarga gratis la APK firmada desde la sección Releases de este repositorio.** La app se entrega sin ubicación predefinida, cuentas, servidores ni entidades. Puedes usar el reloj, el calendario y Tiempo sin configurar Home Assistant.
 
 Para probar el editor, descarga la [plantilla Mi día](docs/mi-dia.json) y elígela en **Mis widgets → Importar**. La [guía del editor](docs/editor.md) explica cómo adaptarla, compartir un diseño y entregarlo por ADB.
 
 | Widget | Qué puedes hacer |
 | --- | --- |
-| Calendario | Toca un día para consultar su agenda. Desliza la lista para ver todas las citas. Una banda une los eventos de varios días. La vista amplia añade un acceso a Dot. |
+| Calendario | Toca un día para consultar su agenda. Pulsa **Hoy** o el nombre del mes para volver a la fecha actual en ese widget. Una banda une los eventos de varios días. La vista amplia añade un acceso a Dot. |
 | Hoy | Consulta la semana y las próximas citas. |
-| Tiempo | Consulta la fecha, la temperatura y la previsión. Abre Dot o pulsa el indicador para actualizar. |
+| Tiempo | Toca la temperatura para consultar las próximas 24 horas y los próximos siete días. El indicador actualiza la previsión y el acceso a Dot abre ChatGPT. |
 | Casa | Consulta los sensores que elijas. La vista amplia incluye potencia, energía, baterías e incidencias cuando hay datos disponibles. |
 | Reloj y Dot | Consulta la hora y la fecha, abre las alarmas o accede a ChatGPT. |
 | Mis widgets | Crea una composición desde cero o elige una de la biblioteca. Puedes ajustar el formato compacto y el amplio por separado. |
@@ -66,11 +66,15 @@ También puedes añadir el bloque **Baterías** a un diseño. Solo se muestra co
 
 ## Tiempo local
 
-Tiempo, el reloj de bloqueo y la cabecera de Casa comparten la previsión de la zona del teléfono. Puedes utilizar Tiempo sin configurar Home Assistant. La consulta está desactivada de inicio.
+Toca la temperatura o la previsión en **Tiempo**, la cabecera de **Casa**, el reloj de bloqueo o los bloques **Tiempo** y **Previsión** del editor. También puedes tocar un aviso meteorológico o entrar en **Ámbar → Tiempo local → Ver previsión**.
 
-1. Abre **Ámbar → Tiempo local → Configurar Tiempo** o toca la temperatura del widget.
+Desliza la gráfica de **Por horas** para consultar cómo cambian la temperatura y la probabilidad de precipitación durante las próximas 24 horas. En **Próximos 7 días**, toca un día para ver su estado del cielo y las horas de salida y puesta del sol. La pantalla comparte la última previsión con los widgets.
+
+La ubicación está desactivada de inicio. Para consultar el tiempo de tu zona, sigue estos pasos.
+
+1. Abre **Ámbar → Tiempo local → Configurar Tiempo** o pulsa el engranaje de la previsión.
 2. Lee el aviso y pulsa **Usar ubicación precisa** o **Usar ubicación aproximada**. Confirma la opción en Android. Para pasar de aproximada a precisa, vuelve a pulsar **Usar ubicación precisa**. Si Android omite el aviso, abre **Permisos → Ubicación** en los ajustes de la aplicación y activa la precisión.
-3. Con **Mientras se usa la aplicación**, toca el punto de Tiempo o la previsión de mañana en Casa para actualizar. La búsqueda precisa puede tardar unos 20 segundos. También puedes pulsar **Actualizar ahora**.
+3. Con **Mientras se usa la aplicación**, abre la previsión y pulsa **Actualizar previsión** o toca el punto del widget Tiempo. La búsqueda precisa puede tardar unos 20 segundos. También puedes pulsar **Actualizar ahora**.
 4. Si quieres que se actualice con la app cerrada, pulsa **Abrir ajustes de Android → Permisos → Ubicación → Permitir siempre** y vuelve a Ámbar. Android [gestiona ese permiso por separado](https://developer.android.com/develop/sensors-and-location/location/permissions/background). La frecuencia y la precisión se eligen por separado.
 5. Pulsa **Desactivar y borrar previsión** para cancelar las consultas y borrar el dato local. Para retirar permisos, usa los ajustes de Android.
 
@@ -83,6 +87,8 @@ Tiempo, el reloj de bloqueo y la cabecera de Casa comparten la previsión de la 
 ### Avisos del tiempo
 
 En **Configurar Tiempo**, activa **Avisos del tiempo** y concede el permiso de notificaciones si Android lo solicita. Ámbar aprovecha la misma consulta meteorológica para avisarte de lluvia, tormentas, viento, posibles heladas y cambios de temperatura. Los avisos son opcionales y respetan los ajustes de sonido de Android.
+
+Ámbar calcula los avisos a partir del pronóstico de Open-Meteo. Puede avisar con hasta una hora de antelación para lluvia, dos para lluvia fuerte y tres para tormentas o rachas de al menos 60 km/h. Un chubasco local puede pasar inadvertido. Para fenómenos peligrosos, consulta los avisos oficiales de tu zona, como los de [AEMET en España](https://www.aemet.es/es/eltiempo/prediccion/avisos).
 
 Activa **Silenciar durante el descanso** para elegir un intervalo diario en la hora local del teléfono. Si activas **Resumen al terminar el descanso**, recibirás como máximo un resumen al día con la primera previsión reciente tras ese intervalo. Para recibir avisos con la app cerrada, mantén en pantalla un widget con previsión y permite la ubicación en segundo plano. Los avisos dependen del siguiente refresco disponible.
 

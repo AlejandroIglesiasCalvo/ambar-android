@@ -1,5 +1,6 @@
 package dev.ambar.widgets.studio
 
+import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -148,11 +149,11 @@ private class StudioPanel(
 
     private data class Drawn(val label: String, val enabled: Boolean = true)
 
-    private fun target(cell: StudioLayout.Cell, drawn: Drawn, day: LocalDate? = null) {
+    private fun target(cell: StudioLayout.Cell, drawn: Drawn, calendarAction: PendingIntent? = null) {
         val clock = cell.block.part == Part.CLOCK
         val action = when {
             data.preview || !drawn.enabled -> null
-            day != null -> StudioRuntime.tapDay(context, data, design, cell.block, day)
+            calendarAction != null -> calendarAction
             else -> StudioRuntime.tap(context, data, design, cell.block)
         }
         val res = when {
@@ -377,19 +378,32 @@ private class StudioPanel(
         val heading = if (h >= 75f) min(h * .16f, 31f).coerceAtLeast(21f) else 0f
         val interactive = cell.block === calendar && direct && w >= 144f
         val arrows = (interactive || data.preview) && w >= 192f
-        fun dayTarget(day: LocalDate, name: String, x: Float, y: Float, width: Float, height: Float) {
+        fun dayTarget(day: LocalDate?, name: String, x: Float, y: Float, width: Float, height: Float) {
             if (!interactive || data.preview) return
             target(cell.copy(x = cell.x + pad + x, y = cell.y + y, width = width, height = height),
-                Drawn(name), day)
+                Drawn(name), StudioRuntime.tapDay(context, data, design, cell.block, day))
         }
         if (heading > 0) {
             val arrow = if (arrows) 32f else 0f
-            val monthWidth = w - 2f * arrow
-            label(month, 0f, heading * .56f, monthWidth, min(17f, heading * .56f), ink, 660)
-            dayTarget(data.today, "$month, volver a hoy", 0f, 0f, monthWidth, heading)
+            val todayWidth = if (interactive || (data.preview && w >= 144f)) 48f else 0f
+            val navigation = w - 2f * arrow
+            val monthWidth = navigation - todayWidth
+            val caption = if (monthWidth >= 148f) month else
+                selected.format(DateTimeFormatter.ofPattern("MMM yyyy", spanish)).replaceFirstChar { it.uppercase() }
+            label(caption, 0f, heading * .56f, monthWidth, min(17f, heading * .56f), ink, 660)
+            dayTarget(null, "$month, volver a hoy", 0f, 0f, monthWidth, heading)
+            if (todayWidth > 0f) {
+                val radius = min(12f, heading * .44f)
+                val cy = heading / 2f
+                brush.color = ColorUtils.setAlphaComponent(accent, 46)
+                canvas.drawRoundRect(monthWidth + 2f, cy - radius, navigation - 2f, cy + radius,
+                    radius, radius, brush)
+                label("Hoy", monthWidth, cy, todayWidth, min(13f, heading * .55f), accent, 650, true)
+                dayTarget(null, "Volver a hoy", monthWidth, 0f, todayWidth, heading)
+            }
             if (arrows) {
                 for (n in 0..1) {
-                    val x = monthWidth + arrow * n
+                    val x = navigation + arrow * n
                     label(if (n == 0) "‹" else "›", x, heading * .51f, arrow,
                         min(23f, heading * .89f), accent, 650, true, 1f)
                     val next = if (singleWeek) selected.plusWeeks(2L * n - 1)

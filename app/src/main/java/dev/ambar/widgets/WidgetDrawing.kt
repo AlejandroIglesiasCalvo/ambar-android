@@ -368,17 +368,22 @@ private class Panel(
     private fun month() {
         val density = c.resources.displayMetrics.density
         val inner = item.innerMonth ?: isInnerMonth((width / density).roundToInt(), (height / density).roundToInt())
+        val month = monthName(date).cap()
+        val todayAction = command(WidgetAction.RETURN_TODAY)
         if (inner) {
-            text(monthName(date).cap(),28f,37f,32f,ink,680,220f,shrink=true)
+            text(month,28f,37f,32f,ink,680,158f,shrink=true)
             val week = date.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)
-            text("${date.year}  ·  Semana $week",29f,68f,17.5f,muted,495,224f,shrink=true)
-            select(10f,5f,242f,81f,"Volver a hoy",model.today)
-            dot(263f,23f,111f,48f,9f)
+            text("${date.year}  ·  Semana $week",29f,68f,17.5f,muted,495,157f,shrink=true)
+            dot(198f,24f,102f,46f,7f)
         } else {
-            val mw=text(monthName(date).cap(),28f,47f,31f,ink,680,210f,shrink=true)
-            text(date.year.toString(),38f+mw,48f,26f,muted,430,105f)
-            select(10f,8f,355f,66f,"Volver a hoy",model.today)
+            val mw=text(month,28f,47f,31f,ink,680,181f,shrink=true)
+            text(date.year.toString(),38f+mw,48f,26f,muted,430,81f,shrink=true)
         }
+        touch(10f,5f,if (inner) 179f else 296f,81f,"$month ${date.year}, volver a hoy",todayAction,true)
+        // Keep the tap area larger than the visible pill, clear of Dot and both arrows.
+        round(314f,25f,70f,44f,22f,ColorUtils.blendARGB(0xff222122.toInt(),accent,.21f))
+        center("Hoy",349f,47f,20f,ColorUtils.blendARGB(accent,Color.WHITE,.23f),650,58f)
+        touch(309f,8f,80f,70f,"Volver a hoy",todayAction,true)
         glyph("prev",421f,48f,26f,ink)
         select(390f,8f,56f,66f,"Mes anterior",CalendarRange.shift(date,-1))
         glyph("next",472f,48f,26f,ink)
@@ -643,10 +648,9 @@ private class Panel(
     private fun localHeader(expanded: Boolean) {
         val data = local
         val link = WeatherActivity.intent(c)
-        val quick = WeatherActivity.intent(c, refresh = true)
         val sky = if (data.available) data.sky else "Sin previsión"
         val place = if (data.available) data.place else data.problem
-        val forecast = if (data.available) rainLine.ifBlank { data.tomorrow } else "Toca para configurar Tiempo"
+        val forecast = if (data.available) rainLine.ifBlank { data.tomorrow } else "Ver tiempo local"
         val temp = if (data.available) "${number(data.degrees)}°" else "—"
         val humidity = data.humidity?.let { " · $it %" }.orEmpty()
         if (expanded) {
@@ -658,7 +662,7 @@ private class Panel(
             touch(360f, 13f, 70f, 83f, "Actualizar datos de Casa", command("refresh"), true)
             text(forecast, 30f, 111f, 20f, muted, 490, w - 60, shrink = true)
             touch(8f, 10f, 350f, 83f, weatherLabel, link)
-            touch(9f, 94f, w - 18, 45f, "Actualizar tiempo local. $forecast", quick)
+            touch(9f, 94f, w - 18, 45f, "Ver previsión. $forecast", link)
         } else {
             glyph(weatherGlyph(data.sky), 43f, 50f, 46f)
             text(temp, 76f, 50f, 41f, ink, 620, 79f, shrink = true)
@@ -667,7 +671,7 @@ private class Panel(
             refresh(273f, 50f)
             center(forecast, w/2, 94f, 16.7f, muted, 505, w-39)
             touch(8f, 9f, 237f, 68f, weatherLabel, link)
-            touch(10f, 78f, w-20, 39f, "Actualizar tiempo local. $forecast", quick)
+            touch(10f, 78f, w-20, 39f, "Ver previsión. $forecast", link)
         }
     }
 
@@ -710,7 +714,7 @@ private class Panel(
         text(place, 207f, if (details) 80f else 95f, 20.5f, accent, 615, 266f, shrink = true)
         val condition = if (details && rainLine.isNotBlank()) "${data.sky} · $rainLine"
             else rainLine.ifBlank { data.sky }
-        text(if (data.available) condition else "Toca para configurar", 207f, if (details) 108f else 125f,
+        text(if (data.available) condition else "Ver previsión", 207f, if (details) 108f else 125f,
             20f, ink, 560, 266f, shrink = true)
         if (details) text(data.tomorrow, 207f, 136f, 17.8f, 0xffe6e3df.toInt(), 490, 266f, shrink = true)
         touch(4f, 74f, 198f, 88f, weatherLabel, open)

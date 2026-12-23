@@ -24,10 +24,10 @@ internal class Cell private constructor(val north: Int, val east: Int, private v
     }
 
     fun endpoint() = URL("https://api.open-meteo.com/v1/forecast?latitude=${north / scale}&longitude=${east / scale}" +
-        "&current=temperature_2m,relative_humidity_2m,weather_code" +
+        "&current=temperature_2m,relative_humidity_2m,weather_code,apparent_temperature,wind_speed_10m,is_day" +
         "&hourly=weather_code,precipitation_probability,precipitation,wind_gusts_10m,temperature_2m" +
-        "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
-        "&timezone=auto&timeformat=unixtime&forecast_days=2&past_days=1")
+        "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset" +
+        "&timezone=auto&timeformat=unixtime&forecast_days=7&past_days=1")
 }
 
 data class LocalWeather(
@@ -38,7 +38,10 @@ data class LocalWeather(
     val tomorrow: String = "",
     val updated: Long = 0,
     val problem: String = "Activar tiempo local",
-    val outlook: Outlook? = null
+    val outlook: Outlook? = null,
+    val feelsLike: Int? = null,
+    val wind: Int? = null,
+    val daytime: Boolean? = null
 ) {
     val available get() = degrees != null && place.isNotBlank() && problem.isEmpty()
     override fun toString() = "LocalWeather(available=$available)"
@@ -47,6 +50,7 @@ data class LocalWeather(
     internal fun encode(): JSONObject = JSONObject()
         .put("place", place).put("degrees", degrees).put("sky", sky).put("humidity", humidity)
         .put("tomorrow", tomorrow).put("updated", updated).put("problem", problem)
+        .put("feelsLike", feelsLike).put("wind", wind).put("daytime", daytime)
         .apply { outlook?.let { put("outlook", it.encode()) } }
 
     companion object {
@@ -58,13 +62,17 @@ data class LocalWeather(
                 data.optString("sky"), data.optInt("humidity", -1).takeIf { it in 0..100 },
                 data.optString("tomorrow"), data.optLong("updated"), "")
             if (!weather.fresh(now)) return LocalWeather(problem = "Previsión caducada")
-            return weather.copy(outlook = data.optJSONObject("outlook")?.let(Outlook::decode))
+            return weather.copy(outlook = data.optJSONObject("outlook")?.let(Outlook::decode),
+                feelsLike = data.opt("feelsLike") as? Int, wind = data.opt("wind") as? Int,
+                daytime = data.opt("daytime") as? Boolean)
         }
     }
 }
 
 internal object Forecast {
-    internal fun sky(code: Int): String = when (code) {
+    internal fun sky(code: Int) = requireNotNull(condition(code)) { "Código meteorológico no reconocido" }
+
+    internal fun condition(code: Int?): String? = when (code) {
         0 -> "Despejado"
         1, 2 -> "Nubes y claros"
         3 -> "Nublado"
@@ -74,7 +82,7 @@ internal object Forecast {
         71, 73, 75, 77, 85, 86 -> "Nieve"
         80, 81, 82 -> "Chubascos"
         95, 96, 97, 99 -> "Tormenta"
-        else -> error("Código meteorológico no reconocido")
+        else -> null
     }
 
     // Unix instants distinguish the two occurrences of a repeated hour. Keep ISO input for
@@ -109,7 +117,10 @@ internal object Forecast {
         return LocalWeather(place, temperature, sky(current.getInt("weather_code")),
             current.optInt("relative_humidity_2m", -1).takeIf { it in 0..100 },
             "Mañana · $condition · ${low.roundToInt()}° a ${high.roundToInt()}°", now, "",
-            Outlook.parse(body, zone, today, days))
+            Outlook.parse(body, zone, today, days),
+            current.optDouble("apparent_temperature").takeIf { it in -150.0..120.0 }?.roundToInt(),
+            current.optDouble("wind_speed_10m").takeIf { it in 0.0..600.0 }?.roundToInt(),
+            when (current.optInt("is_day", -1)) { 1 -> true; 0 -> false; else -> null })
     }
 
     fun request(cell: Cell): JSONObject {

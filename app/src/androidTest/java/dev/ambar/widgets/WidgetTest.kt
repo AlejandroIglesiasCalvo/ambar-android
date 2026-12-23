@@ -24,14 +24,19 @@ class WidgetTest {
             Triple(Kind.TODAY,313,166), Triple(Kind.MONTH,371,451), Triple(Kind.CLOCK,211,137),
             Triple(Kind.HOME,211,294),Triple(Kind.WEATHER,313,166),Triple(Kind.MONTH,280,300),
             Triple(Kind.TODAY,240,115),Triple(Kind.HOME,168,190),Triple(Kind.CLOCK,142,90),
-            Triple(Kind.WEATHER,376,210),Triple(Kind.WEATHER,313,67),Triple(Kind.MONTH,376,679)
+            Triple(Kind.WEATHER,376,210),Triple(Kind.WEATHER,313,67),Triple(Kind.MONTH,376,679),
+            Triple(Kind.MONTH,466,721)
         )
         instrumentation.runOnMainSync {
             for ((kind, width, height) in specs) {
                 val demo = CardData.sample(kind)
                 val style = if (width <= 280 && kind == Kind.MONTH) Style(scale=1.15f) else demo.instance.style
                 val model = demo.copy(preview=false,instance=Instance(15000+kind.ordinal,kind,style),
-                    selected=if (width==280) LocalDate.of(2027,5,1) else demo.selected)
+                    selected=when (width) {
+                        280 -> LocalDate.of(2027,5,1)
+                        466 -> LocalDate.of(2027,9,15)
+                        else -> demo.selected
+                    })
                 val rv = WidgetDrawing.render(context, model,width.toFloat(),height.toFloat())
                 val parcel = Parcel.obtain()
                 val copy = try {
@@ -65,6 +70,14 @@ class WidgetTest {
                     assertTrue("$kind #$i límites",hit.left>=-1&&hit.top>=-1&&hit.right<=w+1&&hit.bottom<=h+1)
                     assertFalse(hit.contentDescription.isNullOrBlank())
                     assertTrue(hit.hasOnClickListeners())
+                }
+                if (kind == Kind.MONTH) {
+                    val controls = (0 until hits.childCount).map { hits.getChildAt(it) }
+                    val today = controls.single { it.contentDescription == "Volver a hoy" }
+                    for (other in controls.filter { it !== today && it.top < today.bottom }) {
+                        assertTrue("Hoy se solapa con ${other.contentDescription} a ${width}dp",
+                            today.right <= other.left + 1 || other.right <= today.left + 1)
+                    }
                 }
                 val result=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
                 container.draw(Canvas(result))
@@ -160,6 +173,10 @@ class WidgetTest {
             Store.select(context,45671,day.plusDays(2))
             assertEquals(day,Store.selected(context,45672,day))
             assertEquals(day.plusDays(2),Store.selected(context,45671,day))
+            Store.returnToToday(context,45671)
+            assertEquals(day,Store.selected(context,45671,day))
+            assertEquals(day.plusDays(1),Store.selected(context,45671,day.plusDays(1)))
+            Store.select(context,45671,day.minusDays(1))
         } finally { Store.delete(context,45671) }
         assertEquals(LocalDate.now(),Store.selected(context,45671,LocalDate.now()))
     }
