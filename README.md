@@ -70,6 +70,13 @@ Toca la temperatura o la previsión en **Tiempo**, la cabecera de **Casa**, el r
 
 Desliza la gráfica de **Por horas** para consultar cómo cambian la temperatura y la probabilidad de precipitación durante las próximas 24 horas. En **Próximos 7 días**, toca un día para ver su estado del cielo y las horas de salida y puesta del sol. La pantalla comparte la última previsión con los widgets.
 
+<p align="center">
+  <img src="docs/tiempo/compacta.png" width="32%" alt="Previsión en pantalla estrecha con gráfica de temperatura y siete días">
+  <img src="docs/tiempo/amplia.png" width="61%" alt="Previsión en pantalla ancha con más horas visibles">
+</p>
+
+*Vistas de la edición pública en un emulador, con localidad y datos meteorológicos de ejemplo.*
+
 La ubicación está desactivada de inicio. Para consultar el tiempo de tu zona, sigue estos pasos.
 
 1. Abre **Ámbar → Tiempo local → Configurar Tiempo** o pulsa el engranaje de la previsión.
@@ -142,6 +149,8 @@ Ejecuta `WeatherRenderTest` exclusivamente en un emulador Android desechable x86
 - `enabled` requiere ubicación aproximada, permiso en segundo plano y la operación de simulación de ubicaciones habilitada para la app. Simula dos trayectos y prueba lecturas caducadas, falta de red y ausencia de posición.
 - `schedule` requiere los permisos anteriores y la vinculación de widgets de prueba. Comprueba el intervalo de 30 minutos y la cancelación al desactivar Tiempo.
 - `precise` requiere también ubicación precisa. Simula un GPS válido y dos proveedores poco fiables. Comprueba el municipio, el redondeo de la consulta y las dos superficies.
+
+Para comprobar el acceso a la previsión desde los widgets, ejecuta `ForecastScreenTest` en ese emulador limpio con el permiso de ubicación aproximada concedido y Tiempo aún desactivado. Usa `-e mockWeather screen` y añade `-e night true` para la variante nocturna. Ejecuta `WeatherNoticesTest` con `-e testNotices denied` o `-e testNotices granted` según el estado del permiso de notificaciones.
 
 Las pruebas usan respuestas meteorológicas ficticias. Los nombres de ejemplo y las ubicaciones simuladas pertenecen a los tests.
 
